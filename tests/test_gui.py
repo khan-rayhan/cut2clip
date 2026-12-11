@@ -705,6 +705,70 @@ def test_window_constructs_without_blocking_on_slow_detection(app):
             window.close()
 
 
+def test_close_waits_for_slow_device_detection(app):
+    """Regression (v1.0.5 smoke-test crash): closing the window
+    while detection is still running must wait for the
+    DeviceDetectWorker instead of destroying a running QThread
+    — that abort killed the frozen exe, which exits right after
+    building the window, and can hit a user who closes the app
+    just after launch too."""
+    from PySide6.QtCore import QSettings
+
+    QSettings("ShortsAppTest", "TestCloseSlowDetect").clear()
+    device_info._CACHED = None
+
+    def slow_detect():
+        time.sleep(3.0)
+        return _GPU_INFO
+
+    patcher = mock.patch.object(device_info, "detect",
+                                side_effect=slow_detect)
+    patcher.start()
+    ct_patcher = mock.patch.dict(
+        sys.modules, {"ctranslate2": _make_ctranslate2(1)})
+    ct_patcher.start()
+    window = None
+    try:
+        window = MainWindow(settings_org="ShortsAppTest",
+                            settings_app="TestCloseSlowDetect")
+        assert window._device_worker is not None
+        assert window._device_worker.isRunning()
+        started = time.monotonic()
+        window.close()
+        elapsed = time.monotonic() - started
+        # closeEvent waited for the 3 s detection instead of
+        # returning at once with the thread still running.
+        assert elapsed > 1.0, (
+            f"close returned after {elapsed:.2f}s with detection running")
+        assert elapsed < 15.0
+        assert not window._device_worker.isRunning()
+        assert window._wait_for_device_worker() is True
+    finally:
+        patcher.stop()
+        ct_patcher.stop()
+        device_info._CACHED = None
+
+
+def test_smoke_test_exits_cleanly(app):
+    """Regression (v1.0.5 smoke-test crash): the exact path the
+    CI smoke step runs — build the window offscreen and exit —
+    must exit 0. Before the device-worker wait it aborted with
+    "QThread: Destroyed while thread is still running" (exit
+    134 here; 0xC0000409 in the frozen Windows exe)."""
+    import subprocess
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ)
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    result = subprocess.run(
+        [sys.executable, "-m", "src.gui_main", "--smoke-test"],
+        cwd=root, env=env, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, (
+        f"smoke test exited {result.returncode}: "
+        f"{result.stdout[-500:]} {result.stderr[-500:]}")
+    assert "Smoke test OK" in result.stdout
+
+
 def test_active_backend_updates_after_clip_done(app):
     """After a clip finishes, the line shows what transcription
     really ran on (mocked here), not just the Device setting."""

@@ -35,6 +35,17 @@ def main(argv: list[str] | None = None) -> int:
     if "--smoke-test" in (argv or sys.argv):
         window.show()
         app.processEvents()
+        # Detection runs on a worker thread (see MainWindow):
+        # the process exits right after this, and destroying a
+        # running QThread aborts it, so wait for the worker
+        # first. Do NOT processEvents() again after the wait: if
+        # detection took over 3 s, the silent update-check timer
+        # (fired from showEvent) would be delivered and start
+        # its own network workers — which would then be
+        # destroyed while running, the same crash in a new
+        # place. A queued finished signal for the (finished)
+        # worker is dropped safely when the window is destroyed.
+        window._wait_for_device_worker()
         print("Smoke test OK: main window built.")
         return 0
     window.show()

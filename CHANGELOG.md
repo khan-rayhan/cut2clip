@@ -159,6 +159,12 @@
 - A failed download no longer leaves a temp file behind on
   Windows: the temp file is now closed before it is deleted
   on failure (on Windows an open file cannot be deleted).
+- The installed app no longer crashes on exit right after
+  launch: closing the window (and the smoke test, which exits
+  right after building it) now waits for the Device & GPU
+  detection thread to finish, instead of destroying a QThread
+  that is still running — that abort is what failed the
+  Windows build's smoke test with exit code 0xC0000409.
 
 ## v1.0.4 — 2026-11-24
 

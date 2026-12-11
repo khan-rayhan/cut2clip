@@ -1007,6 +1007,9 @@ class MainWindow(QMainWindow):
         self._save_settings()
         self.preview.stop()
         self._stop_live(abort=True)
+        # Wait for the device-detection thread before the window
+        # is destroyed: see _wait_for_device_worker.
+        self._wait_for_device_worker()
         super().closeEvent(event)
 
     # ------------------------------------------------------------ detect
@@ -1538,6 +1541,26 @@ class MainWindow(QMainWindow):
             f"yt-dlp: {version}" if version else "yt-dlp: not installed")
 
     # --- Device & GPU ---
+
+    def _wait_for_device_worker(self, timeout_ms: int = 30000) -> bool:
+        """Wait for the DeviceDetectWorker to finish, if one is
+        still running. Returns True when no detection is running.
+
+        Destroying a running QThread aborts the process
+        ("QThread: Destroyed while thread is still running") —
+        that is what killed the frozen exe's smoke test, which
+        exits right after building the window while detection
+        (torch/onnxruntime imports, nvidia-smi) is still in
+        flight, and it can hit a real user who closes the window
+        just after launch too. The wait returns as soon as the
+        thread finishes (normally well under a second); the
+        timeout only caps a stuck detection so closing can never
+        hang forever. There is nothing to quit: the worker has
+        no event loop, its run() just detects and returns."""
+        worker = getattr(self, "_device_worker", None)
+        if worker is None or not worker.isRunning():
+            return True
+        return worker.wait(timeout_ms)
 
     def _start_device_detection(self, force: bool = False) -> None:
         """Detect CPU/GPU/CUDA on a worker thread so the window
