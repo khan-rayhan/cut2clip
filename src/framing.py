@@ -22,8 +22,29 @@ import tempfile
 import cv2
 import numpy as np
 
+from .keyframes import interpolate_keyframes
+
 OUT_W, OUT_H = 1080, 1920
 SPLIT_TOP_FRAC = 0.55  # top part of a split-screen frame
+
+# v2 output aspects: name -> (width, height). "vertical" is the
+# original 9:16 behaviour and the default everywhere.
+ASPECTS: dict[str, tuple[int, int]] = {
+    "vertical": (1080, 1920),
+    "square": (1080, 1080),
+    "landscape": (1920, 1080),
+}
+
+
+def aspect_size(name: str) -> tuple[int, int]:
+    """Output (width, height) for an aspect name. Raises ValueError
+    on an unknown name."""
+    try:
+        return ASPECTS[name]
+    except KeyError as exc:
+        raise ValueError(
+            f"Unknown aspect {name!r}; choose one of "
+            f"{', '.join(ASPECTS)}") from exc
 
 # ---------------------------------------------------------------- pure helpers
 
@@ -252,7 +273,11 @@ class Framer:
 
     def __init__(self, video_path: str, sample_fps: float | None = None,
                  alpha: float = 0.3, detection_width: int | None = None,
-                 performance_mode: str = "balanced"):
+                 performance_mode: str = "balanced",
+                 aspect: str = "vertical",
+                 offset_frac: float = 0.0,
+                 zoom: float = 1.0,
+                 keyframes=None):
         from .performance import get_profile
         profile = get_profile(performance_mode)
         self.sample_fps = max(0.25, float(sample_fps if sample_fps is not None else profile.sample_fps))
@@ -260,6 +285,16 @@ class Framer:
         self.performance_mode = performance_mode
         self.video_path = video_path
         self.alpha = alpha
+        self.aspect = aspect
+        self.out_w, self.out_h = aspect_size(aspect)
+        # Review reframe: shift the tracked centre by this fraction
+        # of the crop width (-1..1) and zoom in by this factor (>=1).
+        self.offset_frac = max(-1.0, min(1.0, float(offset_frac)))
+        self.zoom = max(1.0, float(zoom))
+        # Manual keyframes: [(time_s, offset_frac, zoom)] in
+        # clip-relative seconds — time-varying framing interpolated
+        # between the points, anchored at the slider values at t=0.
+        self.keyframes = sorted(keyframes or [])
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
             raise ValueError(f"Could not open video {video_path!r}")
@@ -274,13 +309,15 @@ class Framer:
         # sample_fps (25 fps at 2 Hz gives 2.08 Hz), so a 40 s clip's
         # camera path drifted about a second ahead of the subject.
         self.step = max(1, int(round(self.fps / self.sample_fps)))
-        self.crop_w = int(round(self.h * 9 / 16))
+        ratio = self.out_w / self.out_h
+        self.crop_w = int(round(self.h * ratio))
         self.crop_h = self.h
         if self.crop_w > self.w:
-            # Source is narrower than 9:16 (tall phone footage): keep the
-            # full width and crop the height instead of stretching.
+            # Source is narrower than the target aspect (tall phone
+            # footage): keep the full width and crop the height
+            # instead of stretching.
             self.crop_w = self.w
-            self.crop_h = min(self.h, int(round(self.w * 16 / 9)))
+            self.crop_h = min(self.h, int(round(self.w / ratio)))
         self.layout = "single"
         self.centers: list[float] = []  # smoothed subject centre-x per sample
 
@@ -342,47 +379,86 @@ class Framer:
         frac = pos - i
         return self.centers[i] * (1 - frac) + self.centers[i + 1] * frac
 
+    def _framing_at(self, t: float):
+        """(offset, zoom) at clip time ``t``: the keyframes
+        interpolated, or the whole-clip slider values when there
+        are none."""
+        return interpolate_keyframes(self.keyframes, t,
+                                     self.offset_frac, self.zoom)
+
     def _reframe_frame(self, frame: np.ndarray, t: float) -> np.ndarray:
-        cx = self._center_at(t)
+        offset, zoom = self._framing_at(t)
+        cx = self._center_at(t) + offset * self.crop_w
         if self.layout == "single":
-            x = crop_x_for_center(self.w, self.crop_w, cx)
-            y = (self.h - self.crop_h) // 2
-            crop = frame[y:y + self.crop_h, x:x + self.crop_w]
-            return cv2.resize(crop, (OUT_W, OUT_H))
+            cw = max(2, int(round(self.crop_w / zoom)))
+            ch = max(2, int(round(self.crop_h / zoom)))
+            x = crop_x_for_center(self.w, cw, cx)
+            y = (self.h - ch) // 2
+            crop = frame[y:y + ch, x:x + cw]
+            return cv2.resize(crop, (self.out_w, self.out_h))
         # Split-screen: content on top, speaker on the bottom.
-        top_h = int(OUT_H * SPLIT_TOP_FRAC)
-        bottom_h = OUT_H - top_h
-        content = content_panel(frame, OUT_W, top_h)
-        crop_w, crop_h = panel_crop_size(self.w, self.h, OUT_W, bottom_h)
-        x = crop_x_for_center(self.w, crop_w, cx)
-        y = (self.h - crop_h) // 2
-        speaker = cv2.resize(frame[y:y + crop_h, x:x + crop_w],
-                             (OUT_W, bottom_h))
+        top_h = int(self.out_h * SPLIT_TOP_FRAC)
+        bottom_h = self.out_h - top_h
+        content = content_panel(frame, self.out_w, top_h)
+        crop_w, crop_h = panel_crop_size(self.w, self.h, self.out_w, bottom_h)
+        cw = max(2, int(round(crop_w / zoom)))
+        ch = max(2, int(round(crop_h / zoom)))
+        x = crop_x_for_center(self.w, cw, cx)
+        y = (self.h - ch) // 2
+        speaker = cv2.resize(frame[y:y + ch, x:x + cw],
+                             (self.out_w, bottom_h))
         return np.vstack([content, speaker])
 
     def reframe_video(self, output_path: str, ass_path: str | None = None,
-                      progress_cb=None) -> str:
+                      progress_cb=None, video_filters: str | None = None,
+                      music_path: str | None = None,
+                      music_volume: float = 0.25,
+                      music_has_voice: bool = True) -> str:
         """Stream reframed frames directly to FFmpeg for a single encode.
 
         This removes the previous intermediate MPEG-4 file and its extra
         H.264 re-encode. Original audio is muxed in the same FFmpeg pass.
         ``progress_cb`` (optional) is called with the fraction of frames
         fed to FFmpeg so far (0..1), throttled to whole-percent changes.
+
+        ``video_filters`` (optional) is an ffmpeg ``-vf`` fragment
+        (cinematic effects); it runs before the caption burn-in, in
+        the same encode. ``music_path`` (optional) mixes a music track
+        under the clip's voice in the same pass, ducked by a
+        sidechain compressor when the clip has a voice track.
         """
         from .performance import ffmpeg_video_args, get_profile
         if not self.centers:
             self.compute_trajectory()
         get_profile(self.performance_mode)  # validate the selected profile
+        # Video filter chain: effects first, then the caption burn-in,
+        # all in the one encode that writes the output.
+        vf_parts: list[str] = []
+        if video_filters:
+            vf_parts.append(video_filters)
+        if ass_path:
+            vf_parts.append(f"ass={_escape_filter_path(ass_path)}")
+        vf = ",".join(vf_parts) if vf_parts else None
         cmd = ["ffmpeg", "-y", "-v", "error",
                "-f", "rawvideo", "-pix_fmt", "bgr24",
-               "-s", f"{OUT_W}x{OUT_H}", "-r", str(self.fps), "-i", "-",
-               "-i", self.video_path, "-map", "0:v:0", "-map", "1:a:0?",
-               *ffmpeg_video_args(self.performance_mode), "-c:a", "aac",
-               "-shortest", "-movflags", "+faststart"]
-        if ass_path:
-            # Add subtitles before encoding so reframing and caption burn-in
-            # do not require two separate lossy video encodes.
-            cmd[cmd.index("-map"):cmd.index("-map")] = ["-vf", f"ass={_escape_filter_path(ass_path)}"]
+               "-s", f"{self.out_w}x{self.out_h}", "-r", str(self.fps),
+               "-i", "-",
+               "-i", self.video_path]
+        if music_path:
+            from .effects import music_audio_chain
+            cmd += ["-stream_loop", "-1", "-i", music_path]
+            graph = (f"[0:v]{vf or 'null'}[vout];"
+                     + music_audio_chain(music_volume, music_has_voice))
+            cmd += ["-filter_complex", graph,
+                    "-map", "[vout]", "-map", "[aout]",
+                    *ffmpeg_video_args(self.performance_mode),
+                    "-c:a", "aac", "-shortest", "-movflags", "+faststart"]
+        else:
+            cmd += ["-map", "0:v:0", "-map", "1:a:0?"]
+            if vf:
+                cmd += ["-vf", vf]
+            cmd += [*ffmpeg_video_args(self.performance_mode), "-c:a", "aac",
+                    "-shortest", "-movflags", "+faststart"]
         cmd.append(output_path)
         cap = cv2.VideoCapture(self.video_path)
         if not cap.isOpened():

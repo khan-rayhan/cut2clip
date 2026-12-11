@@ -4,11 +4,35 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import tempfile
 import time
 
-from . import captions, framing
+from . import captions, framing, ingestion
+from .effects import video_filter as _effects_filter
+from .framing import aspect_size
 from .performance import get_profile
+
+
+def _mix_music_only(input_path: str, music_path: str, music_volume: float,
+                    music_has_voice: bool, output_path: str) -> str:
+    """Mix a music track under the clip's voice, video stream-copied.
+
+    Used when neither reframing nor captions are requested, so the
+    music still lands in the same single pass as everything else."""
+    from .effects import music_audio_chain
+    graph = music_audio_chain(music_volume, music_has_voice,
+                              voice="[0:a]", music="[1:a]")
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", input_path,
+           "-stream_loop", "-1", "-i", music_path,
+           "-filter_complex", graph,
+           "-map", "0:v:0", "-map", "[aout]",
+           "-c:v", "copy", "-c:a", "aac", "-shortest",
+           "-movflags", "+faststart", output_path]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg music mix failed: {result.stderr[-300:]}")
+    return output_path
 
 
 def process_clip(input_path: str, output_path: str,
@@ -19,7 +43,16 @@ def process_clip(input_path: str, output_path: str,
                  log=print,
                  device: str = "auto",
                  performance_mode: str = "auto",
-                 progress_cb=None) -> str:
+                 progress_cb=None,
+                 aspect: str = "vertical",
+                 caption_language: str | None = None,
+                 effects=None,
+                 music_path: str | None = None,
+                 music_volume: float = 0.25,
+                 framing_offset: float = 0.0,
+                 framing_zoom: float = 1.0,
+                 framing_keyframes=None,
+                 caption_custom: dict | None = None) -> str:
     """Process a clip with bounded-memory intermediates and one video encode.
 
     Transcription is performed on the source before re-framing. When both
@@ -29,6 +62,21 @@ def process_clip(input_path: str, output_path: str,
     with ``frac`` 0..1 across the whole clip: transcription 0-0.30,
     subject tracking and the encode 0.30-1.0 (the encode reports real
     frame-by-frame progress; without captions the encode spans 0-1.0).
+
+    v2 options (all default to the old behaviour): ``aspect`` is
+    "vertical" (1080x1920), "square" (1080x1080) or "landscape"
+    (1920x1080); ``caption_language`` is a Whisper language code or
+    None for auto-detect; ``effects`` is a preset name or a list of
+    effect names (see effects.EFFECT_PRESETS), composed into the
+    same encode; ``music_path`` mixes a music file under the voice
+    (ducked while someone speaks); ``framing_offset`` (-1..1) and
+    ``framing_zoom`` (>=1) shift/zoom the tracked crop for the
+    review re-render; ``framing_keyframes`` is a list of (time_s,
+    offset, zoom) points that vary the framing over the clip
+    (anchored at the offset/zoom values at t=0). ``caption_custom``
+    is a dict of custom caption values (font, size, colours,
+    outline, blur) used when ``caption_style`` is "custom"; the
+    four presets ignore it.
     """
     started = time.time()
     input_abs = os.path.normcase(os.path.realpath(os.path.abspath(input_path)))
@@ -41,6 +89,12 @@ def process_clip(input_path: str, output_path: str,
         if progress_cb is not None:
             progress_cb(1.0, "Done (no changes)")
         return input_path
+    out_w, out_h = aspect_size(aspect)  # raises on an unknown aspect
+    vf = _effects_filter(effects, out_w, out_h)  # raises on unknown effects
+    if music_path and not os.path.isfile(music_path):
+        raise ValueError(f"Music file not found: {music_path!r}")
+    music_has_voice = (ingestion.has_audio_stream(input_path)
+                       if music_path else True)
 
     profile = get_profile(performance_mode)
     selected_model = model or profile.whisper_model
@@ -64,32 +118,61 @@ def process_clip(input_path: str, output_path: str,
         if do_captions:
             step = time.time()
             _emit(0.02, "Transcribing…")
-            # First run downloads the Whisper model (~75 MB) inside
-            # transcribe_words with no progress of its own, so the bar
-            # freezes at the transcribe step. Say so up front; when a
-            # model is already cached this stays silent.
+            # First run downloads the Whisper model (~75 MB for tiny).
+            # It used to download silently inside transcribe_words, so
+            # the bar froze at the transcribe step on Rayhan's PC
+            # (2026-11-24). The download now reports real MB progress
+            # through model_progress_cb, mapped into the transcribe
+            # 0–30% span below; the "bar will pause" note survives
+            # only as a fallback, when a download happened but
+            # reported nothing.
             from .doctor import _whisper_cache_status
             _cached, _ = _whisper_cache_status()
-            if not _cached:
-                log("First run: downloading the Whisper caption model "
-                    "(about 75 MB) — the bar will pause here, then "
-                    "transcription starts.")
+            _download_reported: list[bool] = []
+
+            def _model_progress(downloaded: int,
+                                total: int | None) -> None:
+                _download_reported.append(True)
+                if total:
+                    frac = 0.02 + (base - 0.02) * downloaded / total
+                    label = (f"Downloading Whisper model… "
+                             f"{downloaded / 1e6:.1f} / {total / 1e6:.1f} MB")
+                else:
+                    frac = 0.02
+                    label = (f"Downloading Whisper model… "
+                             f"{downloaded / 1e6:.1f} MB")
+                _emit(frac, label)
+
             words = captions.transcribe_words(input_path, model=selected_model,
                                                device=device,
-                                               cpu_threads=profile.ffmpeg_threads)
+                                               cpu_threads=profile.ffmpeg_threads,
+                                               language=caption_language,
+                                               model_progress_cb=_model_progress)
+            if not _cached and not _download_reported:
+                log("First run: downloaded the Whisper caption model "
+                    "— no download progress was reported.")
             log(f"Transcribed {len(words)} words with {selected_model} in {time.time() - step:.1f}s")
             _emit(base, f"Transcribed {len(words)} words")
             ass_path = os.path.join(work, "captions.ass")
-            captions.words_to_ass(words, ass_path, style=caption_style)
+            captions.words_to_ass(words, ass_path, style=caption_style,
+                                  play_res=(out_w, out_h),
+                                  custom_style=caption_custom)
 
         if do_reframe:
             step = time.time()
             _emit(base, "Finding subject…")
-            framer = framing.Framer(input_path, performance_mode=performance_mode)
+            framer = framing.Framer(input_path, performance_mode=performance_mode,
+                                    aspect=aspect,
+                                    offset_frac=framing_offset,
+                                    zoom=framing_zoom,
+                                    keyframes=framing_keyframes)
             layout = framer.compute_trajectory()
             staged_output = os.path.join(work, "final.mp4")
             framer.reframe_video(
                 staged_output, ass_path=ass_path,
+                video_filters=vf,
+                music_path=music_path, music_volume=music_volume,
+                music_has_voice=music_has_voice,
                 progress_cb=lambda f: _emit(base + span * f,
                                             "Reframing & encoding…"))
             log(f"Reframed ({layout}) and encoded in {time.time() - step:.1f}s")
@@ -99,11 +182,21 @@ def process_clip(input_path: str, output_path: str,
             current = os.path.join(work, "captioned.mp4")
             captions.burn_captions(input_path, ass_path, current,
                                    performance_mode=performance_mode,
+                                   music_path=music_path,
+                                   music_volume=music_volume,
+                                   music_has_voice=music_has_voice,
                                    progress_cb=lambda f: _emit(
                                        base + span * f, "Burning captions…"))
             log(f"Captions burned in {time.time() - step:.1f}s")
         else:
-            current = input_path
+            if music_path:
+                # Music only: no reframe, no captions — mix the track
+                # under the voice in one pass, video stream-copied.
+                current = os.path.join(work, "music.mp4")
+                _mix_music_only(input_path, music_path, music_volume,
+                                music_has_voice, current)
+            else:
+                current = input_path
 
         if os.path.abspath(current) != os.path.abspath(output_path):
             if os.path.abspath(current) == os.path.abspath(input_path):

@@ -12,9 +12,30 @@ import traceback
 
 from PySide6.QtCore import QThread, Signal
 
-from .. import highlights, ingestion
+from .. import device_info, highlights, ingestion
 from ..live_monitor import LiveMonitor
 from ..pipeline import process_clip
+
+
+class DeviceDetectWorker(QThread):
+    """Detect CPU/GPU/CUDA off the GUI thread. Detection imports
+    torch and can run nvidia-smi twice (5 s timeout each), so
+    doing it in the window constructor stalls first paint for
+    seconds on a PC with torch installed. Emits the finished
+    DeviceInfo; it never raises into Qt."""
+
+    finished_info = Signal(object)  # DeviceInfo
+
+    def __init__(self, force: bool = False):
+        super().__init__()
+        self.force = force
+
+    def run(self) -> None:
+        try:
+            info = device_info.get_info(force=self.force)
+        except Exception:
+            info = device_info.DeviceInfo()
+        self.finished_info.emit(info)
 
 
 class ProbeWorker(QThread):
@@ -27,7 +48,11 @@ class ProbeWorker(QThread):
 
     def run(self) -> None:
         try:
-            self.finished_info.emit(ingestion.probe(self.url))
+            if ingestion.is_local_video(self.url):
+                self.finished_info.emit(
+                    ingestion.probe_local(self.url))
+            else:
+                self.finished_info.emit(ingestion.probe(self.url))
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -43,6 +68,18 @@ class ClipsWorker(QThread):
 
     def run(self) -> None:
         try:
+            if ingestion.is_local_video(self.url):
+                # Local files have no heatmap or captions: rank the
+                # windows on audio energy alone.
+                info = ingestion.probe_local(self.url)
+                if info.duration is None:
+                    self.failed.emit("Could not read this file.")
+                    return
+                windows = highlights.audio_windows(
+                    ingestion.local_path_from(self.url), info.duration,
+                    top_n=self.top_n)
+                self.finished_windows.emit(windows)
+                return
             info = ingestion.probe(self.url)
             if info.duration is None:
                 self.failed.emit("This URL is a live stream, not a pre-recorded video.")
@@ -80,7 +117,16 @@ class VodClipWorker(QThread):
     def __init__(self, url: str, start: float, end: float,
                  out_path: str, model: str = "tiny",
                  caption_style: str = "hormozi", device: str = "auto",
-                 performance_mode: str = "auto"):
+                 performance_mode: str = "auto",
+                 aspect: str = "vertical",
+                 caption_language: str | None = None,
+                 effects: list | None = None,
+                 music_path: str | None = None,
+                 music_volume: float = 0.25,
+                 framing_offset: float = 0.0,
+                 framing_zoom: float = 1.0,
+                 framing_keyframes=None,
+                 caption_custom: dict | None = None):
         super().__init__()
         self.url = url
         # Named window_start/window_end on purpose: ``start`` would
@@ -92,6 +138,15 @@ class VodClipWorker(QThread):
         self.caption_style = caption_style
         self.device = device
         self.performance_mode = performance_mode
+        self.aspect = aspect
+        self.caption_language = caption_language
+        self.effects = list(effects or [])
+        self.music_path = music_path
+        self.music_volume = music_volume
+        self.framing_offset = framing_offset
+        self.framing_zoom = framing_zoom
+        self.framing_keyframes = framing_keyframes
+        self.caption_custom = caption_custom
 
     def run(self) -> None:
         try:
@@ -113,9 +168,15 @@ class VodClipWorker(QThread):
             tmp_dir = tempfile.mkdtemp(prefix="cut2clip-dl-")
             tmp = os.path.join(tmp_dir, "section.mp4")
             try:
-                ingestion.download_section(self.url, self.window_start,
-                                           self.window_end, tmp,
-                                           progress_cb=_download_progress)
+                if ingestion.is_local_video(self.url):
+                    self.progress.emit("Cutting section from file ...")
+                    ingestion.extract_section_local(
+                        self.url, self.window_start, self.window_end, tmp)
+                    self.progress_pct.emit(8, "Section cut")
+                else:
+                    ingestion.download_section(self.url, self.window_start,
+                                               self.window_end, tmp,
+                                               progress_cb=_download_progress)
                 self.progress.emit("Downloaded. Reframing and captioning ...")
                 self.progress_pct.emit(8, "Downloaded")
                 # Download takes the first 8% of the bar; the pipeline
@@ -123,6 +184,15 @@ class VodClipWorker(QThread):
                 process_clip(tmp, self.out_path, model=self.model,
                              caption_style=self.caption_style,
                              device=self.device, performance_mode=self.performance_mode,
+                             aspect=self.aspect,
+                             caption_language=self.caption_language,
+                             effects=self.effects,
+                             music_path=self.music_path,
+                             music_volume=self.music_volume,
+                             framing_offset=self.framing_offset,
+                             framing_zoom=self.framing_zoom,
+                             framing_keyframes=self.framing_keyframes,
+                             caption_custom=self.caption_custom,
                              log=self.progress.emit,
                              progress_cb=lambda frac, label: self.progress_pct.emit(
                                  int(round(8 + 92 * frac)), label))
@@ -142,7 +212,13 @@ class LiveWorker(QThread):
 
     def __init__(self, url: str, out_dir: str, z_threshold: float = 2.5,
                  model: str = "tiny", caption_style: str = "hormozi",
-                 performance_mode: str = "auto", device: str = "auto"):
+                 performance_mode: str = "auto", device: str = "auto",
+                 aspect: str = "vertical",
+                 caption_language: str | None = None,
+                 effects: list | None = None,
+                 music_path: str | None = None,
+                 music_volume: float = 0.25,
+                 caption_custom: dict | None = None):
         super().__init__()
         self.url = url
         self.out_dir = out_dir
@@ -151,6 +227,12 @@ class LiveWorker(QThread):
         self.caption_style = caption_style
         self.performance_mode = performance_mode
         self.device = device
+        self.aspect = aspect
+        self.caption_language = caption_language
+        self.effects = list(effects or [])
+        self.music_path = music_path
+        self.music_volume = music_volume
+        self.caption_custom = caption_custom
         self._monitor: LiveMonitor | None = None
 
     def _on_event(self, event: dict) -> None:
@@ -162,7 +244,11 @@ class LiveWorker(QThread):
                 self.url, self.out_dir, z_threshold=self.z_threshold,
                 on_event=self._on_event, model=self.model,
                 caption_style=self.caption_style,
-                performance_mode=self.performance_mode, device=self.device)
+                performance_mode=self.performance_mode, device=self.device,
+                aspect=self.aspect, caption_language=self.caption_language,
+                effects=self.effects, music_path=self.music_path,
+                music_volume=self.music_volume,
+                caption_custom=self.caption_custom)
             self._monitor.run()
         except Exception:
             # The full traceback, not just str(exc): streamlink's
@@ -179,3 +265,117 @@ class LiveWorker(QThread):
         ``abort_processing`` is set (used when the window closes)."""
         if self._monitor is not None:
             self._monitor.stop(abort_processing=abort_processing)
+
+
+class YtDlpCheckWorker(QThread):
+    """Ask PyPI for the newest yt-dlp. Emits one dict:
+    {"installed": str|None, "latest": str|None} — latest is None
+    when PyPI could not be reached."""
+
+    result = Signal(dict)
+
+    def run(self) -> None:
+        from .. import updates
+
+        self.result.emit({
+            "installed": updates.installed_ytdlp_version(),
+            "latest": updates.latest_ytdlp_version(),
+        })
+
+
+class YtDlpUpdateWorker(QThread):
+    """Upgrade yt-dlp by downloading the latest wheel from PyPI
+    and installing it (source runs only). Emits MB progress while
+    the wheel downloads, an "Installing…" state while pip runs,
+    then (ok, message)."""
+
+    progress = Signal(int, str)  # percent, label
+    finished_update = Signal(bool, str)
+
+    def run(self) -> None:
+        from .. import updates
+
+        def _progress(downloaded, total, phase):
+            if phase == "installing":
+                self.progress.emit(0, "Installing…")
+                return
+            if total:
+                pct = int(round(100 * downloaded / total))
+                self.progress.emit(
+                    max(0, min(100, pct)),
+                    f"{downloaded / (1024 * 1024):.1f} / "
+                    f"{total / (1024 * 1024):.1f} MB")
+            else:
+                self.progress.emit(
+                    0, f"{downloaded / (1024 * 1024):.1f} MB")
+
+        ok, message = updates.update_ytdlp_pip(progress_cb=_progress)
+        self.finished_update.emit(ok, message)
+
+
+class AppUpdateCheckWorker(QThread):
+    """Ask GitHub for the latest Cut2Clip release. Emits the
+    check dict, or {"error": message} when the check failed."""
+
+    result = Signal(dict)
+
+    def __init__(self, current_version: str):
+        super().__init__()
+        self.current_version = current_version
+
+    def run(self) -> None:
+        from .. import updates
+
+        try:
+            result = updates.check_cut2clip_update(self.current_version)
+        except Exception as exc:
+            result = None
+            error = str(exc)
+        else:
+            error = None
+        if result is None:
+            self.result.emit({"error": error or "could not reach GitHub"})
+        else:
+            self.result.emit(result)
+
+
+class AppDownloadWorker(QThread):
+    """Download a release installer with progress. Emits the
+    finished path, or a failure message."""
+
+    progress = Signal(int, str)  # percent, label
+    finished_file = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, url: str, dest_path: str):
+        super().__init__()
+        self.url = url
+        self.dest_path = dest_path
+
+    def run(self) -> None:
+        from .. import updates
+
+        try:
+            def _progress(downloaded, total):
+                if total:
+                    pct = int(round(100 * downloaded / total))
+                    self.progress.emit(max(0, min(100, pct)),
+                                       f"{downloaded // 1024} KB")
+                else:
+                    self.progress.emit(0, f"{downloaded // 1024} KB")
+
+            updates.download_file(self.url, self.dest_path,
+                                  progress_cb=_progress)
+            if os.path.getsize(self.dest_path) <= 0:
+                raise OSError("Downloaded installer is empty.")
+            self.finished_file.emit(self.dest_path)
+        except Exception as exc:
+            # Never leave a partial (or empty) installer in
+            # Downloads: download_file() already renames into
+            # place only on success, but the empty-file check
+            # above can still fail after a complete write.
+            try:
+                os.unlink(self.dest_path)
+            except OSError:
+                pass
+            self.failed.emit(str(exc))

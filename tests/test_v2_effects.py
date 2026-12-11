@@ -1,0 +1,97 @@
+"""v2 item 5: cinematic effects — filter strings and real encodes."""
+
+import subprocess
+
+import pytest
+
+from src.effects import EFFECT_PRESETS, music_audio_chain, video_filter
+
+
+def test_video_filter_none():
+    assert video_filter("none", 1080, 1920) is None
+    assert video_filter([], 1080, 1920) is None
+    assert video_filter(None, 1080, 1920) is None
+
+
+def test_video_filter_single_effects():
+    assert video_filter("vignette", 1080, 1920) == "vignette"
+    assert video_filter("grade", 1080, 1920).startswith("eq=")
+    assert video_filter("grain", 1080, 1920).startswith("noise=")
+    assert "drawbox" in video_filter("letterbox", 1080, 1920)
+    glow = video_filter("glow", 1080, 1920)
+    assert "split=2" in glow and "blend=all_mode=screen" in glow
+
+
+def test_video_filter_letterbox_scales_with_height():
+    # 120 px bars on a 1920-tall frame, 68 px on a 1080-tall one.
+    assert "h=120" in video_filter("letterbox", 1080, 1920)
+    assert "h=68" in video_filter("letterbox", 1080, 1080)
+
+
+def test_video_filter_cinematic_combines():
+    combined = video_filter("cinematic", 1080, 1920)
+    assert "eq=" in combined and "vignette" in combined
+    assert "noise=" in combined
+
+
+def test_video_filter_list():
+    assert video_filter(["vignette", "grain"], 1080, 1920) == (
+        "vignette,noise=alls=12:allf=t")
+
+
+def test_video_filter_unknown():
+    with pytest.raises(ValueError):
+        video_filter("sepia", 1080, 1920)
+    with pytest.raises(ValueError):
+        video_filter(["vignette", "sepia"], 1080, 1920)
+
+
+def test_music_audio_chain_with_voice():
+    chain = music_audio_chain(0.25, True)
+    assert "sidechaincompress" in chain
+    assert chain.endswith("[aout]")
+    assert "volume=0.25" in chain
+
+
+def test_music_audio_chain_without_voice():
+    assert music_audio_chain(0.3, False) == "[2:a]volume=0.3[aout]"
+
+
+def test_music_audio_chain_custom_labels():
+    chain = music_audio_chain(0.25, True, voice="[0:a]", music="[1:a]")
+    assert "[0:a]" in chain and "[1:a]" in chain
+    assert "[2:a]" not in chain
+
+
+def _make_subject_video(path, duration=2):
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i",
+         f"color=c=black:size=1280x720:rate=30:duration={duration}",
+         "-f", "lavfi", "-i", f"sine=frequency=440:duration={duration}",
+         "-vf", "drawbox=x=100:y=260:w=120:h=200:color=white:t=fill",
+         "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", path],
+        check=True)
+
+
+def _dims(path):
+    out = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=width,height",
+         "-of", "csv=p=0", path], text=True)
+    return [(int(w), int(h)) for w, h in
+            (line.split(",") for line in out.strip().splitlines())]
+
+
+@pytest.mark.parametrize("preset", sorted(EFFECT_PRESETS))
+def test_process_clip_with_each_effect_preset(tmp_path, preset):
+    """Every preset (including glow's split/blend graph) must encode
+    cleanly in the single-pass pipeline."""
+    from src.pipeline import process_clip
+
+    src = tmp_path / "src.mp4"
+    _make_subject_video(str(src))
+    out = tmp_path / f"{preset}.mp4"
+    process_clip(str(src), str(out), do_captions=False, effects=preset,
+                 performance_mode="lite")
+    assert (1080, 1920) in _dims(str(out))

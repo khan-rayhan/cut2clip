@@ -18,6 +18,45 @@ class IngestionError(Exception):
     """Raised when a URL cannot be probed (bad link, private, removed)."""
 
 
+# Video files the app accepts for local upload (step 1 of the v2 flow).
+VIDEO_EXTENSIONS = frozenset(
+    {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"})
+
+
+def is_local_video(path: str) -> bool:
+    """True when *path* is an existing local video file (not a URL)."""
+    if not path or not isinstance(path, str):
+        return False
+    if "://" in path:
+        # A file:// URL counts: strip the scheme and check the file.
+        if path.startswith("file://"):
+            path = path[7:]
+        else:
+            return False
+    return (os.path.isfile(path)
+            and os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS)
+
+
+def local_path_from(text: str) -> str:
+    """Normalise a dropped/pasted local path (strips file://)."""
+    if text.startswith("file://"):
+        return text[7:]
+    return text
+
+
+def has_audio_stream(path: str) -> bool:
+    """True when *path* has at least one audio stream (ffprobe)."""
+    import subprocess
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "stream=codec_type", "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=30)
+        return "audio" in out.stdout.splitlines()
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+
+
 @dataclasses.dataclass
 class HeatPoint:
     start_time: float
@@ -142,6 +181,55 @@ def probe(url: str) -> VideoInfo:
         heatmap=_parse_heatmap(info.get("heatmap")),
         auto_caption_urls=_caption_urls(info),
     )
+
+
+def probe_local(path: str) -> VideoInfo:
+    """Probe a local video file: duration via ffprobe, no heatmap.
+
+    Local files have no Most Replayed data, so highlight detection
+    falls back to the audio-energy path (see highlights)."""
+    path = local_path_from(path)
+    if not os.path.isfile(path):
+        raise IngestionError(f"Local file not found: {path!r}")
+    if os.path.splitext(path)[1].lower() not in VIDEO_EXTENSIONS:
+        raise IngestionError(
+            f"Not a video file: {path!r} "
+            f"(accepted: {', '.join(sorted(VIDEO_EXTENSIONS))})")
+    duration = _media_duration(path)
+    if duration is None:
+        raise IngestionError(f"Could not read duration of {path!r}")
+    title = os.path.splitext(os.path.basename(path))[0] or path
+    return VideoInfo(url=path, title=title, duration=duration,
+                     is_live=False, heatmap=[], auto_caption_urls={})
+
+
+def extract_section_local(path: str, start: float, end: float,
+                          out_path: str) -> str:
+    """Cut the ``[start, end]`` seconds of a local file to *out_path*.
+
+    Unlike the URL path (yt-dlp cuts on keyframes it forces), a plain
+    stream copy starts at the keyframe before ``start``, so the clip
+    would run long. This re-encodes the section instead (one fast
+    pass, ultrafast preset) so the window is exactly 40 seconds,
+    matching the URL flow. The pipeline re-encodes again when it
+    reframes, so the extra pass costs time, not correctness."""
+    import subprocess
+    duration = max(0.0, end - start)
+    cmd = ["ffmpeg", "-y", "-v", "error",
+           "-ss", f"{start:.3f}", "-i", local_path_from(path),
+           "-t", f"{duration:.3f}",
+           "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+           "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+           out_path]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise IngestionError(
+            f"Could not cut {start:.0f}-{end:.0f}s of {path!r}: "
+            f"{result.stderr[-300:]}")
+    if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+        raise IngestionError(
+            f"Cut of {start:.0f}-{end:.0f}s of {path!r} produced no file.")
+    return out_path
 
 
 def fetch_comments(url: str, max_comments: int = 100) -> list[dict]:

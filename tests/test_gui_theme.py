@@ -139,6 +139,21 @@ def test_background_blurred_pixmap_loads():
     assert pix.width() > 0 and pix.height() > 0
 
 
+def test_background_blurred_pixmap_is_cached():
+    """The blur (~0.4 s at full size) runs once: a second call
+    returns the same pixmap instead of re-blurring."""
+    from src.gui import theme
+    from src.gui.theme import background_blurred_pixmap
+
+    _app()
+    theme._BLURRED_CACHE.clear()
+    first = background_blurred_pixmap()
+    second = background_blurred_pixmap()
+    assert not first.isNull()
+    assert second is first
+    assert background_blurred_pixmap(radius=20) is not first
+
+
 def test_background_pixmap_loads():
     from src.gui.theme import background_pixmap
 

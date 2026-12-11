@@ -4,18 +4,24 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSettings, Qt, QUrl
+from PySide6.QtCore import (QPoint, QRect, QRectF, QSettings,
+                            QStandardPaths, Qt, QTimer, QUrl)
 from PySide6.QtGui import (
-    QColor, QDesktopServices, QPainter, QPainterPath, QPen)
+    QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-    QProgressBar, QPushButton, QSpinBox, QDoubleSpinBox, QTabWidget,
+    QColorDialog, QComboBox, QFileDialog, QFontComboBox, QFrame,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+    QScrollArea, QSlider, QSpinBox, QDoubleSpinBox, QStackedWidget,
     QVBoxLayout, QWidget)
 
-from .. import highlights
+from .. import __version__, captions, device_info, highlights, ingestion, updates
+from ..keyframes import interpolate_keyframes, upsert_keyframe
+from .preview import ClipPreview
 from .theme import background_blurred_pixmap, background_pixmap, logo_pixmap
-from .workers import ClipsWorker, LiveWorker, ProbeWorker, VodClipWorker
+from .workers import (AppDownloadWorker, AppUpdateCheckWorker, ClipsWorker,
+                      DeviceDetectWorker, LiveWorker, ProbeWorker,
+                      VodClipWorker, YtDlpCheckWorker, YtDlpUpdateWorker)
 
 ORG = "ShortsApp"
 APP = "ShortsApp"
@@ -28,9 +34,35 @@ _COMBO_OPTIONS = {
     "performance": [("Auto", "auto"), ("Lite", "lite"),
                     ("Balanced", "balanced"), ("Fast", "fast")],
     "captions": [("Hormozi", "hormozi"), ("TikTok", "tiktok"),
-                 ("Karaoke", "karaoke"), ("Neon", "neon")],
+                 ("Karaoke", "karaoke"), ("Neon", "neon"),
+                 ("Custom", "custom")],
     "device": [("Auto", "auto"), ("CPU", "cpu"), ("CUDA", "cuda")],
+    # v2: output shape, caption language (None = auto-detect) and
+    # the cinematic-effect preset (see effects.EFFECT_PRESETS).
+    "aspect": [("Vertical 9:16", "vertical"), ("Square 1:1", "square"),
+               ("Landscape 16:9", "landscape")],
+    "language": [("Auto", None), ("English", "en"), ("Bangla", "bn"),
+                 ("Hindi", "hi"), ("Spanish", "es"), ("French", "fr"),
+                 ("German", "de"), ("Portuguese", "pt"), ("Arabic", "ar"),
+                 ("Japanese", "ja")],
+    "effects": [("None", "none"), ("Vignette", "vignette"),
+                ("Warm grade", "grade"), ("Film grain", "grain"),
+                ("Letterbox", "letterbox"), ("Cinematic", "cinematic"),
+                ("Glow", "glow")],
 }
+
+
+def _contrasting_text(hex_colour: str) -> str:
+    """White text on dark colours, black text on light ones — for
+    the custom-caption colour swatch buttons."""
+    try:
+        r = int(hex_colour[1:3], 16)
+        g = int(hex_colour[3:5], 16)
+        b = int(hex_colour[5:7], 16)
+    except (ValueError, IndexError):
+        return "#111111"
+    luminance = 0.299 * r + 0.587 * g + 0.114 * b
+    return "white" if luminance < 128 else "#111111"
 
 
 def _fmt(seconds: float) -> str:
@@ -61,30 +93,66 @@ def _unused_output_path(path: str) -> str:
 class MainWindow(QMainWindow):
     def __init__(self, settings_org: str = ORG, settings_app: str = APP):
         super().__init__()
-        from .. import __version__
-        self.setWindowTitle(f"Cut2Clip v{__version__} — 40-second vertical clips")
-        self.resize(760, 560)
+        self.setWindowTitle(f"Cut2Clip v{__version__} — 40-second clips")
+        self.resize(860, 900)
+        self.setAcceptDrops(True)
         self.settings = QSettings(settings_org, settings_app)
         self._workers: list = []
         self._windows: list[highlights.ClipWindow] = []
+        self._pending: list[highlights.ClipWindow] = []
+        # Finished-clip sources, for the review re-render: output
+        # path -> {source, start, end, settings...}. Live clips have
+        # no re-cuttable source and record reframe=False.
+        self._clip_sources: dict[str, dict] = {}
+        self._current_job: dict | None = None
+        self._run_out_path: str | None = None  # review re-render target
+        self._reframe_offset = 0.0  # review sliders, per re-render
+        self._reframe_zoom = 1.0
+        # Manual keyframes for the selected clip: (time_s, offset,
+        # zoom) points, clip-relative. Empty = framing follows the
+        # Shift/Zoom sliders for the whole clip.
+        self._keyframes: list = []
+        self._run_keyframes: list | None = None
+        # Custom caption colours (hex); the other custom values live
+        # on their controls.
+        self._custom_primary = "#FFFFFF"
+        self._custom_highlight = "#FFFF00"
+        self._custom_outline = "#000000"
         # Main-window background artwork, cover-scaled and cached per size.
         self._bg_pixmap = background_pixmap()
         self._bg_blurred = background_blurred_pixmap()
         self._bg_scaled = None
         self._bg_blurred_scaled = None
         self._live_worker: LiveWorker | None = None
+        # Update checks: run once, silently, shortly after the window
+        # is first shown (never in tests, which never show it).
+        self._update_check_started = False
+        self._ytdlp_latest: str | None = None
         self._build_ui()
         self._load_settings()
+        # Device & GPU detection runs on a worker thread (see
+        # _start_device_detection): it imports torch and can run
+        # nvidia-smi twice, which stalls window construction for
+        # seconds on a PC with torch installed. The labels fill
+        # in when detection finishes.
+        self._device_worker: DeviceDetectWorker | None = None
+        self._start_device_detection()
         # Liquid Glass panels: (widget, corner radius). The paintEvent
         # draws the blurred artwork behind each one, plus a soft shadow
-        # and a bright top edge. Only the visible tab page is painted.
+        # and a bright top edge. The flow page is one scrollable page
+        # of numbered sections; hidden tab pages are skipped.
         self._glass = [
             (self.info_label, 10),
-            (self.vod_tab, 10),
-            (self.live_tab, 10),
-            (self.outputs_list, 10),
+            (self.nav_list, 10),
+            (self.step1_panel, 10),
+            (self.step2_panel, 10),
+            (self.step3_panel, 10),
+            (self.step4_panel, 10),
             (self.settings_panel, 10),
-            (self.finished_label, 6),
+            (self.device_panel, 10),
+            (self.settings_updates_panel, 10),
+            (self.review_panel, 10),
+            (self.live_tab, 10),
             (self.statusBar(), 0),
         ]
 
@@ -94,6 +162,50 @@ class MainWindow(QMainWindow):
         self._bg_scaled = None  # rebuilt on the next paint
         self._bg_blurred_scaled = None
         super().resizeEvent(event)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().showEvent(event)
+        if not self._update_check_started:
+            self._update_check_started = True
+            # Silent background checks, a few seconds after launch so
+            # startup stays snappy. They only ever pop up when a
+            # newer version is actually found.
+            QTimer.singleShot(3000, self._silent_update_checks)
+
+    # ------------------------------------------------------------ drag & drop
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if self._dropped_video(event):
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if self._dropped_video(event):
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    @staticmethod
+    def _dropped_video(event) -> str | None:
+        """The dropped video path, or None when the drag is not one."""
+        if not event.mimeData().hasUrls():
+            return None
+        for url in event.mimeData().urls():
+            if url.isLocalFile():
+                path = url.toLocalFile()
+                if ingestion.is_local_video(path):
+                    return path
+        return None
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        path = self._dropped_video(event)
+        if path:
+            event.acceptProposedAction()
+            self.url_edit.setText(path)
+            self._on_detect()
+        else:
+            super().dropEvent(event)
 
     @staticmethod
     def _cover_scaled(pixmap, size):
@@ -145,6 +257,19 @@ class MainWindow(QMainWindow):
                 painter.restore()
         super().paintEvent(event)
 
+    def _section(self, title: str):
+        """One numbered step of the flow: a Liquid Glass panel with a
+        bold section header. Returns (panel, layout, title label)."""
+        panel = QWidget()
+        panel.setObjectName("panel")
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setSpacing(8)
+        panel_layout.setContentsMargins(12, 10, 12, 10)
+        title_label = QLabel(title)
+        title_label.setObjectName("option")
+        panel_layout.addWidget(title_label)
+        return panel, panel_layout, title_label
+
     def _build_ui(self) -> None:
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -174,28 +299,363 @@ class MainWindow(QMainWindow):
         header.addWidget(self.tagline_label)
         layout.addLayout(header)
 
+        # Left sidebar navigation: the three pages listed vertically
+        # with horizontal labels (QTabWidget.West rendered them as
+        # rotated text). A QListWidget + QStackedWidget keeps the
+        # text readable and the pages identical.
+        self.nav_list = QListWidget()
+        self.nav_list.setObjectName("nav")
+        self.nav_list.setUniformItemSizes(True)
+        self.nav_list.setFixedWidth(150)
+        self.nav_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        for label in ("Make Clips", "Live Monitor", "Settings"):
+            self.nav_list.addItem(QListWidgetItem(label))
+        self.nav_list.setCurrentRow(0)
+        self.nav_list.currentRowChanged.connect(self._on_nav_changed)
+        self.pages = QStackedWidget()
+
+        # ---- Settings tab: every option, on its own page ----
+        # Built first so the Settings section (below) can add its
+        # panels to it; the tab itself is added after Live Monitor
+        # so the order stays Make Clips, Live Monitor, Settings.
+        self.settings_tab = QWidget()
+        settings_layout = QVBoxLayout(self.settings_tab)
+        settings_layout.setSpacing(10)
+        settings_layout.setContentsMargins(8, 8, 8, 8)
+
+        # ---- Tab 0: the flow page, one scrollable page ----
+        self.vod_tab = QWidget()
+        vod_layout = QVBoxLayout(self.vod_tab)
+        vod_layout.setSpacing(0)
+        vod_layout.setContentsMargins(0, 0, 0, 0)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # The window paints its own background artwork and the glass
+        # panels; scrolling blits the backing store, which would drag
+        # the artwork along with the content, so repaint the whole
+        # window whenever the page scrolls.
+        self._scroll.verticalScrollBar().valueChanged.connect(self.update)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setSpacing(10)
+        content_layout.setContentsMargins(8, 8, 8, 8)
+        # Section panels, in flow order — tests read the titles from
+        # this list to assert the page order.
+        self._flow_sections: list = []
+
+        # Step 1 — Source: paste a link or upload a file.
+        step1, s1, t1 = self._section("1 — Source")
+        self.step1_panel = step1
         url_row = QHBoxLayout()
         self.url_edit = QLineEdit()
-        self.url_edit.setPlaceholderText("Paste a YouTube / Twitch / Facebook URL ...")
+        self.url_edit.setPlaceholderText(
+            "Paste a YouTube / Twitch / Facebook URL, or upload a file ...")
         self.detect_button = QPushButton("Detect")
         self.detect_button.setObjectName("primary")
         self.detect_button.clicked.connect(self._on_detect)
+        # Enter in the URL field starts Detect too (from the pasted
+        # minimal-UI demo); _on_detect ignores re-entry while a probe
+        # is running, so this cannot start a second ProbeWorker.
+        self.url_edit.returnPressed.connect(self._on_detect)
+        self.upload_button = QPushButton("Upload file")
+        self.upload_button.setObjectName("secondary")
+        self.upload_button.setToolTip(
+            "Pick a video file from this PC instead of a link.")
+        self.upload_button.clicked.connect(self._on_upload)
         url_row.addWidget(self.url_edit)
         url_row.addWidget(self.detect_button)
-        layout.addLayout(url_row)
-
+        url_row.addWidget(self.upload_button)
+        s1.addLayout(url_row)
         self.info_label = QLabel("Paste a URL and press Detect.")
         self.info_label.setObjectName("info")
         self.info_label.setWordWrap(True)
-        layout.addWidget(self.info_label)
+        s1.addWidget(self.info_label)
+        content_layout.addWidget(step1)
+        self._flow_sections.append((step1, t1))
 
-        self.tabs = QTabWidget()
+        # Settings tab: where clips go and how they are cut.
+        step2, s2, t2 = self._section("Settings")
+        self.settings_panel = step2
+        settings_row = QHBoxLayout()
+        settings_row.setSpacing(8)
+        out_label = QLabel("Output folder:")
+        out_label.setObjectName("option")
+        settings_row.addWidget(out_label)
+        self.out_edit = QLineEdit()
+        self.out_edit.setObjectName("option")
+        settings_row.addWidget(self.out_edit)
+        browse = QPushButton("Browse")
+        browse.setObjectName("secondary")
+        browse.clicked.connect(self._on_browse_out)
+        settings_row.addWidget(browse)
+        self.save_to_button = QPushButton("Save to…")
+        self.save_to_button.setObjectName("secondary")
+        self.save_to_button.setToolTip(
+            "Choose where this run's clips are saved. The folder is "
+            "remembered as the output folder.")
+        self.save_to_button.clicked.connect(self._on_save_to)
+        settings_row.addWidget(self.save_to_button)
+        s2.addLayout(settings_row)
+        options_row = QHBoxLayout()
+        options_row.setSpacing(8)
+        model_label = QLabel("Whisper model:")
+        model_label.setObjectName("option")
+        options_row.addWidget(model_label)
+        self.model_combo = QComboBox()
+        for text, value in _COMBO_OPTIONS["model"]:
+            self.model_combo.addItem(text, value)
+        options_row.addWidget(self.model_combo)
+        perf_label = QLabel("Performance:")
+        perf_label.setObjectName("option")
+        options_row.addWidget(perf_label)
+        self.performance_combo = QComboBox()
+        for text, value in _COMBO_OPTIONS["performance"]:
+            self.performance_combo.addItem(text, value)
+        self.performance_combo.setToolTip(
+            "Auto selects a profile based on available RAM and CPU cores.")
+        options_row.addWidget(self.performance_combo)
+        device_label = QLabel("Device:")
+        device_label.setObjectName("option")
+        options_row.addWidget(device_label)
+        self.device_combo = QComboBox()
+        for text, value in _COMBO_OPTIONS["device"]:
+            self.device_combo.addItem(text, value)
+        options_row.addWidget(self.device_combo)
+        options_row.addStretch()
+        s2.addLayout(options_row)
+        aspect_row = QHBoxLayout()
+        aspect_row.setSpacing(8)
+        aspect_label = QLabel("Aspect:")
+        aspect_label.setObjectName("option")
+        aspect_row.addWidget(aspect_label)
+        self.aspect_combo = QComboBox()
+        for text, value in _COMBO_OPTIONS["aspect"]:
+            self.aspect_combo.addItem(text, value)
+        self.aspect_combo.setToolTip(
+            "Output shape: vertical 9:16 for Reels/Shorts, square "
+            "1:1, or landscape 16:9.")
+        aspect_row.addWidget(self.aspect_combo)
+        lang_label = QLabel("Language:")
+        lang_label.setObjectName("option")
+        aspect_row.addWidget(lang_label)
+        self.language_combo = QComboBox()
+        for text, value in _COMBO_OPTIONS["language"]:
+            self.language_combo.addItem(text, value)
+        self.language_combo.setToolTip(
+            "Caption language for Whisper. Auto detects it; pick a "
+            "language when Auto gets it wrong.")
+        aspect_row.addWidget(self.language_combo)
+        aspect_row.addStretch()
+        s2.addLayout(aspect_row)
+        settings_layout.addWidget(step2)
 
-        self.vod_tab = QWidget()
-        vod_layout = QVBoxLayout(self.vod_tab)
-        vod_layout.setSpacing(10)
+        # Device & GPU: what this machine actually has, and what the
+        # last run used. Read-only — the Device combo in the Settings
+        # panel above stays the only control that picks the mode.
+        device_panel, dp, dt = self._section("Device & GPU")
+        self.device_panel = device_panel
+        self.device_cpu_label = QLabel()
+        self.device_cpu_label.setObjectName("option")
+        self.device_cpu_label.setWordWrap(True)
+        dp.addWidget(self.device_cpu_label)
+        self.device_gpu_label = QLabel()
+        self.device_gpu_label.setObjectName("option")
+        self.device_gpu_label.setWordWrap(True)
+        dp.addWidget(self.device_gpu_label)
+        self.device_cuda_label = QLabel()
+        self.device_cuda_label.setObjectName("option")
+        self.device_cuda_label.setWordWrap(True)
+        dp.addWidget(self.device_cuda_label)
+        self.device_active_label = QLabel("Active backend: Not run yet")
+        self.device_active_label.setObjectName("option")
+        self.device_active_label.setWordWrap(True)
+        dp.addWidget(self.device_active_label)
+        # Shown only when the picked Device mode cannot be honoured
+        # (CUDA picked, no CUDA GPU found).
+        self.device_warning_label = QLabel()
+        self.device_warning_label.setStyleSheet("color: #b3261e;")
+        self.device_warning_label.setWordWrap(True)
+        self.device_warning_label.setVisible(False)
+        dp.addWidget(self.device_warning_label)
+        refresh_row = QHBoxLayout()
+        refresh_row.setSpacing(8)
+        self.device_refresh_button = QPushButton("Refresh")
+        self.device_refresh_button.setObjectName("secondary")
+        self.device_refresh_button.setToolTip(
+            "Re-detect this PC's CPU and GPU.")
+        self.device_refresh_button.clicked.connect(self._on_device_refresh)
+        refresh_row.addWidget(self.device_refresh_button)
+        refresh_row.addStretch()
+        dp.addLayout(refresh_row)
+        settings_layout.addWidget(device_panel)
+        self.device_combo.currentIndexChanged.connect(
+            self._update_device_warning)
+
+        # Step 2 — Style: caption look, cinematic effects, music.
+        step3, s3, t3 = self._section("2 — Style")
+        self.step2_panel = step3
+        captions_row = QHBoxLayout()
+        captions_row.setSpacing(8)
+        caption_label = QLabel("Captions:")
+        caption_label.setObjectName("option")
+        captions_row.addWidget(caption_label)
+        self.caption_combo = QComboBox()
+        for text, value in _COMBO_OPTIONS["captions"]:
+            self.caption_combo.addItem(text, value)
+        self.caption_combo.setToolTip(
+            "Caption style for every clip: Hormozi, TikTok, Karaoke, "
+            "Neon, or Custom for your own font, colours and glow.")
+        self.caption_combo.currentIndexChanged.connect(
+            self._on_caption_style_changed)
+        captions_row.addWidget(self.caption_combo)
+        captions_row.addStretch()
+        s3.addLayout(captions_row)
+        # Custom caption controls: only visible when "Custom" is
+        # picked. Font, size, text/highlight/outline colours,
+        # outline width and glow (ASS blur) — all of it flows into
+        # the ASS style the clip is rendered with.
+        self.caption_custom_panel = QWidget()
+        custom_layout = QVBoxLayout(self.caption_custom_panel)
+        custom_layout.setContentsMargins(0, 4, 0, 0)
+        custom_layout.setSpacing(6)
+        font_row = QHBoxLayout()
+        font_row.setSpacing(8)
+        font_label = QLabel("Font:")
+        font_label.setObjectName("option")
+        font_row.addWidget(font_label)
+        self.custom_font_combo = QFontComboBox()
+        self.custom_font_combo.setToolTip(
+            "Caption font, from the fonts installed on this machine.")
+        font_row.addWidget(self.custom_font_combo, 1)
+        size_label = QLabel("Size:")
+        size_label.setObjectName("option")
+        font_row.addWidget(size_label)
+        self.custom_size_spin = QSpinBox()
+        self.custom_size_spin.setRange(16, 120)
+        self.custom_size_spin.setValue(64)
+        self.custom_size_spin.setToolTip("Caption font size.")
+        font_row.addWidget(self.custom_size_spin)
+        custom_layout.addLayout(font_row)
+        colour_row = QHBoxLayout()
+        colour_row.setSpacing(8)
+        colour_label = QLabel("Colours:")
+        colour_label.setObjectName("option")
+        colour_row.addWidget(colour_label)
+        self.custom_primary_button = QPushButton("Text")
+        self.custom_primary_button.setToolTip(
+            "Colour of the caption text. Click to pick.")
+        self.custom_primary_button.clicked.connect(
+            lambda: self._on_pick_colour("primary"))
+        colour_row.addWidget(self.custom_primary_button)
+        self.custom_highlight_button = QPushButton("Highlight")
+        self.custom_highlight_button.setToolTip(
+            "Colour of the word being spoken right now. Click to pick.")
+        self.custom_highlight_button.clicked.connect(
+            lambda: self._on_pick_colour("highlight"))
+        colour_row.addWidget(self.custom_highlight_button)
+        self.custom_outline_button = QPushButton("Outline")
+        self.custom_outline_button.setToolTip(
+            "Colour of the caption outline. Click to pick.")
+        self.custom_outline_button.clicked.connect(
+            lambda: self._on_pick_colour("outline"))
+        colour_row.addWidget(self.custom_outline_button)
+        colour_row.addStretch()
+        custom_layout.addLayout(colour_row)
+        width_row = QHBoxLayout()
+        width_row.setSpacing(8)
+        outline_label = QLabel("Outline:")
+        outline_label.setObjectName("option")
+        width_row.addWidget(outline_label)
+        self.custom_outline_spin = QSpinBox()
+        self.custom_outline_spin.setRange(0, 12)
+        self.custom_outline_spin.setValue(4)
+        self.custom_outline_spin.setToolTip("Outline width.")
+        width_row.addWidget(self.custom_outline_spin)
+        glow_label = QLabel("Glow:")
+        glow_label.setObjectName("option")
+        width_row.addWidget(glow_label)
+        self.custom_blur_spin = QDoubleSpinBox()
+        self.custom_blur_spin.setRange(0.0, 5.0)
+        self.custom_blur_spin.setSingleStep(0.5)
+        self.custom_blur_spin.setValue(0.0)
+        self.custom_blur_spin.setToolTip(
+            "Glow: softens the caption (ASS blur), 0 = off.")
+        width_row.addWidget(self.custom_blur_spin)
+        width_row.addStretch()
+        custom_layout.addLayout(width_row)
+        self._set_colour_button(self.custom_primary_button,
+                                self._custom_primary)
+        self._set_colour_button(self.custom_highlight_button,
+                                self._custom_highlight)
+        self._set_colour_button(self.custom_outline_button,
+                                self._custom_outline)
+        self.caption_custom_panel.setVisible(False)
+        s3.addWidget(self.caption_custom_panel)
+        effects_row = QHBoxLayout()
+        effects_row.setSpacing(8)
+        effects_label = QLabel("Effects:")
+        effects_label.setObjectName("option")
+        effects_row.addWidget(effects_label)
+        self.effects_combo = QComboBox()
+        for text, value in _COMBO_OPTIONS["effects"]:
+            self.effects_combo.addItem(text, value)
+        self.effects_combo.setToolTip(
+            "Cinematic look for every clip: vignette, warm grade, "
+            "film grain, letterbox, or all of them.")
+        effects_row.addWidget(self.effects_combo)
+        effects_row.addStretch()
+        s3.addLayout(effects_row)
+        # Music row: an optional track mixed under the voice.
+        music_row = QHBoxLayout()
+        music_row.setSpacing(8)
+        music_label = QLabel("Music:")
+        music_label.setObjectName("option")
+        music_row.addWidget(music_label)
+        self.music_edit = QLineEdit()
+        self.music_edit.setObjectName("option")
+        self.music_edit.setPlaceholderText("No music — pick an audio file ...")
+        music_row.addWidget(self.music_edit)
+        music_browse = QPushButton("Browse")
+        music_browse.setObjectName("secondary")
+        music_browse.setToolTip(
+            "Pick a music file to mix under the voice. It ducks "
+            "while someone speaks.")
+        music_browse.clicked.connect(self._on_browse_music)
+        music_row.addWidget(music_browse)
+        music_clear = QPushButton("Clear")
+        music_clear.setObjectName("secondary")
+        music_clear.clicked.connect(self._on_clear_music)
+        music_row.addWidget(music_clear)
+        music_vol_label = QLabel("Vol:")
+        music_vol_label.setObjectName("option")
+        music_row.addWidget(music_vol_label)
+        self.music_volume_spin = QDoubleSpinBox()
+        self.music_volume_spin.setRange(0.0, 1.0)
+        self.music_volume_spin.setSingleStep(0.05)
+        self.music_volume_spin.setValue(0.25)
+        self.music_volume_spin.setToolTip(
+            "Music level, 0 = silent, 1 = as loud as the voice.")
+        music_row.addWidget(self.music_volume_spin)
+        s3.addLayout(music_row)
+        content_layout.addWidget(step3)
+        self._flow_sections.append((step3, t3))
+
+        # Step 3 — Review: pick the best moments, cut them, then
+        # play each finished clip back and reframe it if the crop
+        # is off.
+        step4, s4, t4 = self._section("3 — Review")
+        self.step3_panel = step4
+        # Uniform item sizes: the view skips measuring every item, so
+        # long lists stay smooth.
         self.windows_list = QListWidget()
-        vod_layout.addWidget(self.windows_list)
+        self.windows_list.setUniformItemSizes(True)
+        s4.addWidget(self.windows_list)
         vod_buttons = QHBoxLayout()
         vod_buttons.setSpacing(8)
         self.process_button = QPushButton("Process Selected")
@@ -211,14 +671,144 @@ class MainWindow(QMainWindow):
             "no ticking needed.")
         self.auto_button.clicked.connect(self._on_auto_top3)
         vod_buttons.addWidget(self.auto_button)
-        vod_layout.addLayout(vod_buttons)
+        s4.addLayout(vod_buttons)
         self.vod_progress = QProgressBar()
         self.vod_progress.setVisible(False)
         self.vod_progress.setMaximum(100)
         self.vod_progress.setFormat("%p%")
-        vod_layout.addWidget(self.vod_progress)
-        self.tabs.addTab(self.vod_tab, "Pre-Recorded Clips")
+        s4.addWidget(self.vod_progress)
+        # Review: play a finished clip, then reframe it if the crop
+        # is off. Selecting a clip loads it into the preview; the
+        # sliders shift/zoom the tracked crop and Re-render cuts
+        # that one clip again with the adjusted framing.
+        self.review_panel = QWidget()
+        self.review_panel.setObjectName("panel")
+        review_layout = QVBoxLayout(self.review_panel)
+        review_layout.setSpacing(8)
+        review_layout.setContentsMargins(12, 10, 12, 10)
+        self.preview = ClipPreview()
+        self.preview.on_drag = self._on_preview_drag
+        review_layout.addWidget(self.preview)
+        reframe_row = QHBoxLayout()
+        reframe_row.setSpacing(8)
+        reframe_row.addWidget(QLabel("Shift:"))
+        self.offset_slider = QSlider(Qt.Orientation.Horizontal)
+        self.offset_slider.setRange(-100, 100)
+        self.offset_slider.setValue(0)
+        self.offset_slider.setToolTip(
+            "Shift the crop left (-) or right (+) as a percent of "
+            "the crop width.")
+        reframe_row.addWidget(self.offset_slider, 1)
+        reframe_row.addWidget(QLabel("Zoom:"))
+        self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
+        self.zoom_slider.setRange(100, 200)
+        self.zoom_slider.setValue(100)
+        self.zoom_slider.setToolTip("Zoom into the crop (100% = as cut).")
+        reframe_row.addWidget(self.zoom_slider, 1)
+        self.reframe_button = QPushButton("Re-render")
+        self.reframe_button.setObjectName("secondary")
+        self.reframe_button.setToolTip(
+            "Cut this clip again with the shift/zoom above.")
+        self.reframe_button.setEnabled(False)
+        self.reframe_button.clicked.connect(self._on_reframe)
+        reframe_row.addWidget(self.reframe_button)
+        review_layout.addLayout(reframe_row)
+        # Keyframes: drag the video to set one at the playhead, or
+        # use the button to set one from the Shift/Zoom sliders.
+        # Re-render interpolates the framing between them.
+        keyframe_row = QHBoxLayout()
+        keyframe_row.setSpacing(8)
+        self.add_keyframe_button = QPushButton("Add keyframe")
+        self.add_keyframe_button.setObjectName("secondary")
+        self.add_keyframe_button.setToolTip(
+            "Set a keyframe at the playhead from the Shift/Zoom sliders.")
+        self.add_keyframe_button.setEnabled(False)
+        self.add_keyframe_button.clicked.connect(self._on_add_keyframe)
+        keyframe_row.addWidget(self.add_keyframe_button)
+        self.clear_keyframes_button = QPushButton("Clear keyframes")
+        self.clear_keyframes_button.setObjectName("secondary")
+        self.clear_keyframes_button.setToolTip(
+            "Drop all keyframes; framing follows Shift/Zoom again.")
+        self.clear_keyframes_button.setEnabled(False)
+        self.clear_keyframes_button.clicked.connect(self._on_clear_keyframes)
+        keyframe_row.addWidget(self.clear_keyframes_button)
+        self.keyframe_label = QLabel("No keyframes — framing follows Shift/Zoom.")
+        self.keyframe_label.setObjectName("muted")
+        keyframe_row.addWidget(self.keyframe_label, 1)
+        review_layout.addLayout(keyframe_row)
+        s4.addWidget(self.review_panel)
+        content_layout.addWidget(step4)
+        self._flow_sections.append((step4, t4))
 
+        # Step 4 — Finished clips: open them, post them.
+        step5, s5, t5 = self._section("4 — Finished clips")
+        self.step4_panel = step5
+        self.finished_label = QLabel("Finished Clips (Double-Click to Open):")
+        self.finished_label.setObjectName("chip")
+        finished_row = QHBoxLayout()
+        finished_row.addWidget(self.finished_label)
+        finished_row.addStretch()
+        s5.addLayout(finished_row)
+        self.outputs_list = QListWidget()
+        self.outputs_list.setUniformItemSizes(True)
+        self.outputs_list.setObjectName("glass")
+        self.outputs_list.itemDoubleClicked.connect(self._on_open_output)
+        # currentItemChanged covers mouse and keyboard selection;
+        # itemClicked as well would load the preview twice per click.
+        self.outputs_list.currentItemChanged.connect(
+            lambda current, _previous: self._on_output_selected(current))
+        s5.addWidget(self.outputs_list)
+        content_layout.addWidget(step5)
+        self._flow_sections.append((step5, t5))
+
+        # Updates: yt-dlp and Cut2Clip versions, on the Settings tab.
+        updates_panel, up, tu = self._section("Updates")
+        self.settings_updates_panel = updates_panel
+        # yt-dlp row: installed version, check for a newer one, update it.
+        ytdlp_row = QHBoxLayout()
+        ytdlp_row.setSpacing(8)
+        self.ytdlp_label = QLabel()
+        self.ytdlp_label.setObjectName("option")
+        self._refresh_ytdlp_label()
+        ytdlp_row.addWidget(self.ytdlp_label)
+        self.ytdlp_check_button = QPushButton("Check")
+        self.ytdlp_check_button.setObjectName("secondary")
+        self.ytdlp_check_button.setToolTip(
+            "Check whether a newer yt-dlp is available on PyPI.")
+        self.ytdlp_check_button.clicked.connect(self._on_ytdlp_check)
+        ytdlp_row.addWidget(self.ytdlp_check_button)
+        self.ytdlp_update_button = QPushButton("Update")
+        self.ytdlp_update_button.setObjectName("secondary")
+        self.ytdlp_update_button.setToolTip(
+            "Update yt-dlp to the latest version.")
+        self.ytdlp_update_button.setEnabled(False)
+        self.ytdlp_update_button.clicked.connect(self._on_ytdlp_update)
+        ytdlp_row.addWidget(self.ytdlp_update_button)
+        ytdlp_row.addStretch()
+        up.addLayout(ytdlp_row)
+        # App row: this version, check for a newer Cut2Clip release.
+        app_row = QHBoxLayout()
+        app_row.setSpacing(8)
+        self.app_version_label = QLabel(f"Cut2Clip v{__version__}")
+        self.app_version_label.setObjectName("option")
+        app_row.addWidget(self.app_version_label)
+        self.app_check_button = QPushButton("Check for updates")
+        self.app_check_button.setObjectName("secondary")
+        self.app_check_button.setToolTip(
+            "Check whether a newer Cut2Clip is available on GitHub.")
+        self.app_check_button.clicked.connect(self._on_app_check)
+        app_row.addWidget(self.app_check_button)
+        app_row.addStretch()
+        up.addLayout(app_row)
+        settings_layout.addWidget(updates_panel)
+        settings_layout.addStretch()
+
+        content_layout.addStretch()
+        self._scroll.setWidget(content)
+        vod_layout.addWidget(self._scroll)
+        self.pages.addWidget(self.vod_tab)
+
+        # ---- Tab 1: Live Monitor (unchanged) ----
         self.live_tab = QWidget()
         live_layout = QVBoxLayout(self.live_tab)
         live_layout.setSpacing(10)
@@ -256,81 +846,31 @@ class MainWindow(QMainWindow):
         self.live_progress.setFormat("%p%")
         live_layout.addWidget(self.live_progress)
         self.live_clips = QListWidget()
+        self.live_clips.setUniformItemSizes(True)
         live_layout.addWidget(self.live_clips)
-        self.tabs.addTab(self.live_tab, "Live Monitor")
+        self.pages.addWidget(self.live_tab)
+        self.pages.addWidget(self.settings_tab)
 
-        layout.addWidget(self.tabs)
-
-        self.outputs_list = QListWidget()
-        self.outputs_list.setObjectName("glass")
-        self.outputs_list.itemDoubleClicked.connect(self._on_open_output)
-        self.finished_label = QLabel("Finished Clips (Double-Click to Open):")
-        self.finished_label.setObjectName("chip")
-        finished_row = QHBoxLayout()
-        finished_row.addWidget(self.finished_label)
-        finished_row.addStretch()
-        layout.addLayout(finished_row)
-        layout.addWidget(self.outputs_list)
-
-        settings_row = QHBoxLayout()
-        settings_row.setSpacing(8)
-        out_label = QLabel("Output folder:")
-        out_label.setObjectName("option")
-        settings_row.addWidget(out_label)
-        self.out_edit = QLineEdit()
-        self.out_edit.setObjectName("option")
-        settings_row.addWidget(self.out_edit)
-        browse = QPushButton("Browse")
-        browse.setObjectName("secondary")
-        browse.clicked.connect(self._on_browse_out)
-        settings_row.addWidget(browse)
-
-        options_row = QHBoxLayout()
-        options_row.setSpacing(8)
-        model_label = QLabel("Whisper model:")
-        model_label.setObjectName("option")
-        options_row.addWidget(model_label)
-        self.model_combo = QComboBox()
-        for text, value in _COMBO_OPTIONS["model"]:
-            self.model_combo.addItem(text, value)
-        options_row.addWidget(self.model_combo)
-        perf_label = QLabel("Performance:")
-        perf_label.setObjectName("option")
-        options_row.addWidget(perf_label)
-        self.performance_combo = QComboBox()
-        for text, value in _COMBO_OPTIONS["performance"]:
-            self.performance_combo.addItem(text, value)
-        self.performance_combo.setToolTip(
-            "Auto selects a profile based on available RAM and CPU cores.")
-        options_row.addWidget(self.performance_combo)
-        caption_label = QLabel("Captions:")
-        caption_label.setObjectName("option")
-        options_row.addWidget(caption_label)
-        self.caption_combo = QComboBox()
-        for text, value in _COMBO_OPTIONS["captions"]:
-            self.caption_combo.addItem(text, value)
-        self.caption_combo.setToolTip(
-            "Caption style for every clip: Hormozi, TikTok, Karaoke, Neon.")
-        options_row.addWidget(self.caption_combo)
-        device_label = QLabel("Device:")
-        device_label.setObjectName("option")
-        options_row.addWidget(device_label)
-        self.device_combo = QComboBox()
-        for text, value in _COMBO_OPTIONS["device"]:
-            self.device_combo.addItem(text, value)
-        options_row.addWidget(self.device_combo)
-        options_row.addStretch()
-        self.settings_panel = QWidget()
-        self.settings_panel.setObjectName("panel")
-        panel_layout = QVBoxLayout(self.settings_panel)
-        panel_layout.setSpacing(8)
-        panel_layout.setContentsMargins(12, 10, 12, 10)
-        panel_layout.addLayout(settings_row)
-        panel_layout.addLayout(options_row)
-        layout.addWidget(self.settings_panel)
+        nav_row = QHBoxLayout()
+        nav_row.setSpacing(10)
+        nav_row.addWidget(self.nav_list)
+        nav_row.addWidget(self.pages, 1)
+        layout.addLayout(nav_row)
 
         self.statusBar().showMessage("Ready.")
         self.setCentralWidget(central)
+
+    # ------------------------------------------------------------ navigation
+
+    def _on_nav_changed(self, row: int) -> None:
+        """Sidebar selection switches the stacked page."""
+        if row >= 0:
+            self.pages.setCurrentIndex(row)
+
+    def _show_page(self, index: int) -> None:
+        """Switch page (and sidebar selection) programmatically."""
+        self.pages.setCurrentIndex(index)
+        self.nav_list.setCurrentRow(index)
 
     # ------------------------------------------------------------ settings
 
@@ -350,7 +890,50 @@ class MainWindow(QMainWindow):
         self._set_combo(self.device_combo, self.settings.value("device", "auto"))
         self._set_combo(self.performance_combo,
                         self.settings.value("performance_mode", "auto"))
+        self._set_combo(self.aspect_combo,
+                        self.settings.value("aspect", "vertical"))
+        self._set_combo(self.language_combo,
+                        self.settings.value("caption_language", None))
+        self._set_combo(self.effects_combo,
+                        self.settings.value("effects", "none"))
+        self.music_edit.setText(self.settings.value("music_path", ""))
+        try:
+            self.music_volume_spin.setValue(
+                float(self.settings.value("music_volume", 0.25)))
+        except (TypeError, ValueError):
+            self.music_volume_spin.setValue(0.25)
         self.z_spin.setValue(float(self.settings.value("z_threshold", 2.5)))
+        # Custom caption values (only used when style is "custom").
+        self._custom_primary = str(self.settings.value(
+            "caption_custom_primary", "#FFFFFF"))
+        self._custom_highlight = str(self.settings.value(
+            "caption_custom_highlight", "#FFFF00"))
+        self._custom_outline = str(self.settings.value(
+            "caption_custom_outline", "#000000"))
+        self.custom_font_combo.setCurrentFont(QFont(str(self.settings.value(
+            "caption_custom_font", "Arial"))))
+        try:
+            self.custom_size_spin.setValue(
+                int(self.settings.value("caption_custom_size", 64)))
+        except (TypeError, ValueError):
+            self.custom_size_spin.setValue(64)
+        try:
+            self.custom_outline_spin.setValue(
+                int(self.settings.value("caption_custom_outline_width", 4)))
+        except (TypeError, ValueError):
+            self.custom_outline_spin.setValue(4)
+        try:
+            self.custom_blur_spin.setValue(
+                float(self.settings.value("caption_custom_blur", 0.0)))
+        except (TypeError, ValueError):
+            self.custom_blur_spin.setValue(0.0)
+        self._set_colour_button(self.custom_primary_button,
+                                self._custom_primary)
+        self._set_colour_button(self.custom_highlight_button,
+                                self._custom_highlight)
+        self._set_colour_button(self.custom_outline_button,
+                                self._custom_outline)
+        self._on_caption_style_changed()
 
     def _save_settings(self) -> None:
         self.settings.setValue("output_folder", self.out_edit.text())
@@ -359,22 +942,56 @@ class MainWindow(QMainWindow):
                                self.caption_combo.currentData())
         self.settings.setValue("device", self.device_combo.currentData())
         self.settings.setValue("performance_mode", self.performance_combo.currentData())
+        self.settings.setValue("aspect", self.aspect_combo.currentData())
+        self.settings.setValue("caption_language",
+                               self.language_combo.currentData())
+        self.settings.setValue("effects", self.effects_combo.currentData())
+        self.settings.setValue("music_path", self.music_edit.text().strip())
+        self.settings.setValue("music_volume",
+                               self.music_volume_spin.value())
         self.settings.setValue("z_threshold", self.z_spin.value())
+        self.settings.setValue("caption_custom_font",
+                               self.custom_font_combo.currentFont().family())
+        self.settings.setValue("caption_custom_size",
+                               self.custom_size_spin.value())
+        self.settings.setValue("caption_custom_primary",
+                               self._custom_primary)
+        self.settings.setValue("caption_custom_highlight",
+                               self._custom_highlight)
+        self.settings.setValue("caption_custom_outline",
+                               self._custom_outline)
+        self.settings.setValue("caption_custom_outline_width",
+                               self.custom_outline_spin.value())
+        self.settings.setValue("caption_custom_blur",
+                               self.custom_blur_spin.value())
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
         self._save_settings()
+        self.preview.stop()
         self._stop_live(abort=True)
         super().closeEvent(event)
 
     # ------------------------------------------------------------ detect
 
     def _on_detect(self) -> None:
+        # Re-entry guard: Detect is disabled while a probe runs, and
+        # the URL field stays enabled, so Enter (or a dropped file)
+        # during a probe would otherwise start a second ProbeWorker.
+        if not self.detect_button.isEnabled():
+            return
         url = self.url_edit.text().strip()
         if not url:
             QMessageBox.warning(self, "No URL", "Paste a video URL first.")
             return
         self.detect_button.setEnabled(False)
-        self.info_label.setText("Detecting ...")
+        # Show skeleton UI instantly: clear old results and show placeholder state
+        self.windows_list.clear()
+        self.process_button.setEnabled(False)
+        self.auto_button.setEnabled(False)
+        self.vod_progress.setVisible(True)
+        self.vod_progress.setValue(0)
+        self.info_label.setText("Analyzing video…")
+        self.statusBar().showMessage("Analyzing video…")
         self._current_url = url
         worker = ProbeWorker(url)
         worker.finished_info.connect(self._on_detected)
@@ -391,7 +1008,7 @@ class MainWindow(QMainWindow):
         self.info_label.setText(f"{info.title or '(no title)'} — {kind}, {dur}{heat}")
         if info.is_live:
             self.live_button.setEnabled(True)
-            self.tabs.setCurrentIndex(1)
+            self._show_page(1)
             self.statusBar().showMessage("Live stream detected. Start Monitoring when ready.")
         else:
             self._load_windows()
@@ -423,6 +1040,9 @@ class MainWindow(QMainWindow):
         self.process_button.setEnabled(bool(windows))
         self.auto_button.setEnabled(bool(windows))
         self.statusBar().showMessage(f"{len(windows)} highlight windows found.")
+        # Detect ran no transcription, so the backend line resolves
+        # the current Device setting (never a stale earlier run).
+        self._update_active_backend(from_run=False)
 
     # ------------------------------------------------------------ Pre-Recorded process
 
@@ -444,7 +1064,9 @@ class MainWindow(QMainWindow):
             return
         self._start_processing(list(self._windows[:3]))
 
-    def _start_processing(self, windows: list) -> None:
+    def _start_processing(self, windows: list,
+                          out_path: str | None = None,
+                          keyframes: list | None = None) -> None:
         out_dir = self.out_edit.text().strip()
         os.makedirs(out_dir, exist_ok=True)
         self.process_button.setEnabled(False)
@@ -455,6 +1077,12 @@ class MainWindow(QMainWindow):
         self._total_clips = len(windows)
         self._done_clips = 0
         self._failed_clips = 0
+        # Review re-render: the one clip writes to this path instead
+        # of a stamp-named file.
+        self._run_out_path = out_path
+        # Keyframes for this run (a re-render's); None = whole-clip
+        # Shift/Zoom only.
+        self._run_keyframes = list(keyframes) if keyframes else None
         self._process_next()
 
     def _process_next(self) -> None:
@@ -462,19 +1090,52 @@ class MainWindow(QMainWindow):
             self.process_button.setEnabled(True)
             self.auto_button.setEnabled(True)
             self.vod_progress.setVisible(False)
+            # A re-render's shift/zoom and keyframes apply to that
+            # run only.
+            self._reframe_offset = 0.0
+            self._reframe_zoom = 1.0
+            self._run_keyframes = None
             summary = f"Finished: {self._done_clips - self._failed_clips} saved, {self._failed_clips} failed."
             self.statusBar().showMessage(summary)
             return
         window = self._pending.pop(0)
-        stamp = _fmt(window.start).replace(":", "-")
-        out_path = _unused_output_path(os.path.join(
-            self.out_edit.text().strip(), f"clip-{stamp}.mp4"))
+        if self._run_out_path:
+            out_path = self._run_out_path
+            self._run_out_path = None
+        else:
+            stamp = _fmt(window.start).replace(":", "-")
+            out_path = _unused_output_path(os.path.join(
+                self.out_edit.text().strip(), f"clip-{stamp}.mp4"))
         self.vod_progress.setValue(0)
+        music_path = self.music_edit.text().strip() or None
+        self._current_job = {
+            "source": self._current_url,
+            "start": window.start, "end": window.end,
+            "model": self.model_combo.currentData(),
+            "caption_style": self.caption_combo.currentData(),
+            "caption_custom": self._custom_caption_dict(),
+            "device": self.device_combo.currentData(),
+            "performance_mode": self.performance_combo.currentData(),
+            "aspect": self.aspect_combo.currentData(),
+            "caption_language": self.language_combo.currentData(),
+            "effects": self.effects_combo.currentData(),
+            "music_path": music_path,
+            "music_volume": self.music_volume_spin.value(),
+        }
         worker = VodClipWorker(self._current_url, window.start, window.end,
                                out_path, model=self.model_combo.currentData(),
                                caption_style=self.caption_combo.currentData(),
+                               caption_custom=self._custom_caption_dict(),
                                device=self.device_combo.currentData(),
-                               performance_mode=self.performance_combo.currentData())
+                               performance_mode=self.performance_combo.currentData(),
+                               aspect=self.aspect_combo.currentData(),
+                               caption_language=self.language_combo.currentData(),
+                               effects=self.effects_combo.currentData(),
+                               music_path=music_path,
+                               music_volume=self.music_volume_spin.value(),
+                               framing_offset=self._reframe_offset,
+                               framing_zoom=self._reframe_zoom,
+                               framing_keyframes=self._run_keyframes)
         worker.progress.connect(self.statusBar().showMessage)
         worker.progress_pct.connect(self._on_clip_progress)
         worker.finished_file.connect(self._on_clip_done)
@@ -493,16 +1154,214 @@ class MainWindow(QMainWindow):
 
     def _on_clip_done(self, path: str) -> None:
         self.outputs_list.addItem(path)
+        if self._current_job is not None:
+            # Remember where this clip came from so the review step
+            # can re-render it with adjusted framing.
+            self._clip_sources[path] = dict(self._current_job)
         self._done_clips += 1
+        # The clip's transcription resolved the real backend.
+        self._update_active_backend()
         self._process_next()
 
     def _on_clip_failed(self, message: str) -> None:
         QMessageBox.warning(self, "Clip Failed", message)
         self._done_clips += 1
+        # The clip may have failed after transcription, in which
+        # case last_resolved_device() is already set — show what
+        # it actually ran on, like _on_clip_done does.
+        self._update_active_backend()
         self._process_next()
 
     def _on_open_output(self, item: QListWidgetItem) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(item.text()))
+
+    # ------------------------------------------------------------ upload
+
+    def _on_upload(self) -> None:
+        """Pick a local video file instead of pasting a link."""
+        path, _selected = QFileDialog.getOpenFileName(
+            self, "Upload video file", "",
+            "Video files (*.mp4 *.mov *.mkv *.webm *.avi *.m4v);;"
+            "All files (*)")
+        if not path:
+            return  # cancelled
+        self.url_edit.setText(path)
+        self._on_detect()
+
+    # ------------------------------------------------------------ review
+
+    def _on_output_selected(self, item) -> None:
+        """Load a finished clip into the review preview. The
+        Re-render button only enables for VOD clips, whose source
+        section can be cut again. Keyframes belong to the selected
+        clip, so switching clips clears them."""
+        self._keyframes = []
+        if item is None:
+            self.reframe_button.setEnabled(False)
+            self._update_keyframe_ui()
+            return
+        path = item.text()
+        if not path or not os.path.isfile(path):
+            self.reframe_button.setEnabled(False)
+            self._update_keyframe_ui()
+            return
+        self.preview.load(path)
+        job = self._clip_sources.get(path)
+        self.reframe_button.setEnabled(bool(job) and job.get(
+            "reframe", True) and "start" in job)
+        self._update_keyframe_ui()
+
+    def _on_reframe(self) -> None:
+        """Cut the selected clip again with the review sliders'
+        shift/zoom. The new clip lands beside the old one, with
+        '-reframed' in its name."""
+        item = self.outputs_list.currentItem()
+        if item is None:
+            return
+        if self._pending:
+            QMessageBox.information(
+                self, "Already processing",
+                "Wait for the current run to finish, then re-render.")
+            return
+        job = self._clip_sources.get(item.text())
+        if not job or "start" not in job:
+            QMessageBox.warning(
+                self, "Cannot reframe",
+                "This clip has no source section to cut again "
+                "(live clips cannot be reframed).")
+            return
+        window = highlights.ClipWindow(
+            start=job["start"], end=job["end"],
+            peak_time=job["start"] + (job["end"] - job["start"]) / 2,
+            score=1.0, source="reframe")
+        self._reframe_offset = self.offset_slider.value() / 100.0
+        self._reframe_zoom = self.zoom_slider.value() / 100.0
+        # The re-rendered clip gets its own name, next to the old one.
+        stem, suffix = os.path.splitext(item.text())
+        if stem.endswith("-reframed"):
+            base = stem
+        else:
+            base = stem + "-reframed"
+        out_path = _unused_output_path(base + suffix)
+        self._current_url = job["source"]
+        self._start_processing([window], out_path=out_path,
+                               keyframes=self._keyframes or None)
+
+    # ------------------------------------------------------------ custom captions
+
+    def _custom_caption_dict(self) -> dict | None:
+        """Custom caption values from the Style panel, or None when
+        a preset is selected (presets ignore it)."""
+        if self.caption_combo.currentData() != "custom":
+            return None
+        return {
+            "font": self.custom_font_combo.currentFont().family(),
+            "size": self.custom_size_spin.value(),
+            "primary": self._custom_primary,
+            "highlight": self._custom_highlight,
+            "outline": self._custom_outline,
+            "outline_width": self.custom_outline_spin.value(),
+            "shadow": 0,
+            "blur": self.custom_blur_spin.value(),
+        }
+
+    def _on_caption_style_changed(self) -> None:
+        """Show the custom controls only for the Custom style."""
+        self.caption_custom_panel.setVisible(
+            self.caption_combo.currentData() == "custom")
+
+    def _set_colour_button(self, button, hex_colour: str) -> None:
+        """Paint a colour swatch on a button: its background is the
+        colour, its text stays readable on it."""
+        button.setStyleSheet(
+            f"background: {hex_colour}; "
+            f"color: {_contrasting_text(hex_colour)};")
+        button.setToolTip(f"Click to pick — currently {hex_colour}.")
+
+    def _on_pick_colour(self, which: str) -> None:
+        """Colour picker for one custom-caption colour."""
+        current = getattr(self, f"_custom_{which}")
+        colour = QColorDialog.getColor(QColor(current), self,
+                                       f"Pick {which} colour")
+        if not colour.isValid():
+            return  # cancelled
+        hex_colour = colour.name().upper()
+        setattr(self, f"_custom_{which}", hex_colour)
+        button = {"primary": self.custom_primary_button,
+                  "highlight": self.custom_highlight_button,
+                  "outline": self.custom_outline_button}[which]
+        self._set_colour_button(button, hex_colour)
+        self._save_settings()
+
+    # ------------------------------------------------------------ keyframes
+
+    def _slider_framing(self) -> tuple[float, float]:
+        """Whole-clip framing from the Shift/Zoom sliders."""
+        return (self.offset_slider.value() / 100.0,
+                self.zoom_slider.value() / 100.0)
+
+    def _on_add_keyframe(self) -> None:
+        """Set a keyframe at the playhead from the Shift/Zoom
+        sliders (dragging at nearly the same time moves it)."""
+        t = self.preview.position_s
+        offset, zoom = self._slider_framing()
+        self._keyframes = upsert_keyframe(self._keyframes, t, offset, zoom)
+        self._update_keyframe_ui()
+        self.statusBar().showMessage(
+            f"Keyframe {len(self._keyframes)} set at {t:.1f}s "
+            f"(shift {offset:+.0%}, zoom {zoom:.0%}).")
+
+    def _on_preview_drag(self, dx_frac: float) -> None:
+        """Drag the video right to pan the crop left (and vice
+        versa); the keyframe lands at the playhead, starting from
+        the framing already in effect there."""
+        t = self.preview.position_s
+        base_offset, base_zoom = interpolate_keyframes(
+            self._keyframes, t, *self._slider_framing())
+        new_offset = max(-1.0, min(1.0, base_offset - dx_frac))
+        self._keyframes = upsert_keyframe(
+            self._keyframes, t, new_offset, base_zoom)
+        self._update_keyframe_ui()
+        self.statusBar().showMessage(
+            f"Keyframe {len(self._keyframes)} set at {t:.1f}s "
+            f"(shift {new_offset:+.0%}).")
+
+    def _on_clear_keyframes(self) -> None:
+        self._keyframes = []
+        self._update_keyframe_ui()
+        self.statusBar().showMessage(
+            "Keyframes cleared — framing follows Shift/Zoom.")
+
+    def _update_keyframe_ui(self) -> None:
+        """Markers on the seek strip, the label, and the button
+        states for the current keyframe list."""
+        self.preview.set_keyframes(self._keyframes)
+        count = len(self._keyframes)
+        if count:
+            times = ", ".join(f"{kf[0]:.1f}s" for kf in self._keyframes)
+            noun = "keyframe" if count == 1 else "keyframes"
+            self.keyframe_label.setText(f"{count} {noun}: {times}")
+        else:
+            self.keyframe_label.setText(
+                "No keyframes — framing follows Shift/Zoom.")
+        can_reframe = self.reframe_button.isEnabled()
+        self.add_keyframe_button.setEnabled(can_reframe)
+        self.clear_keyframes_button.setEnabled(bool(count) and can_reframe)
+
+    # ------------------------------------------------------------ music
+
+    def _on_browse_music(self) -> None:
+        path, _selected = QFileDialog.getOpenFileName(
+            self, "Pick background music", "",
+            "Audio files (*.mp3 *.wav *.m4a *.flac *.ogg);;"
+            "All files (*)")
+        if path:
+            self.music_edit.setText(path)
+            self._save_settings()
+
+    def _on_clear_music(self) -> None:
+        self.music_edit.clear()
+        self._save_settings()
 
     # ------------------------------------------------------------ live
 
@@ -528,8 +1387,14 @@ class MainWindow(QMainWindow):
                                        z_threshold=self.z_spin.value(),
                                        model=self.model_combo.currentData(),
                                        caption_style=self.caption_combo.currentData(),
+                                       caption_custom=self._custom_caption_dict(),
                                        performance_mode=self.performance_combo.currentData(),
-                                       device=self.device_combo.currentData())
+                                       device=self.device_combo.currentData(),
+                                       aspect=self.aspect_combo.currentData(),
+                                       caption_language=self.language_combo.currentData(),
+                                       effects=self.effects_combo.currentData(),
+                                       music_path=self.music_edit.text().strip() or None,
+                                       music_volume=self.music_volume_spin.value())
         self._live_worker.event.connect(self._on_live_event)
         self._live_worker.failed.connect(self._on_live_failed)
         self._live_worker.stopped.connect(self._on_live_stopped)
@@ -556,9 +1421,15 @@ class MainWindow(QMainWindow):
         elif event["type"] == "clip":
             self.live_clips.addItem(event["path"])
             self.outputs_list.addItem(event["path"])
+            # Live clips have no re-cuttable source (the raw segment
+            # is consumed by processing), so review cannot re-render
+            # them — only preview and open.
+            self._clip_sources[event["path"]] = {"reframe": False}
             self.live_progress.setVisible(False)
             self.live_progress.setValue(0)
             self.live_log.appendPlainText(f"Saved {event['path']}")
+            # The clip's transcription resolved the real backend.
+            self._update_active_backend()
 
     def _on_live_failed(self, message: str) -> None:
         self.live_log.appendPlainText(f"Monitor failed: {message}")
@@ -599,3 +1470,313 @@ class MainWindow(QMainWindow):
         if folder:
             self.out_edit.setText(folder)
             self._save_settings()
+
+    # ------------------------------------------------------------ save location
+
+    def _on_save_to(self) -> None:
+        """Pick the folder the next run's clips go to. The choice is
+        saved as the output folder, so it sticks for later runs."""
+        folder = QFileDialog.getExistingDirectory(
+            self, "Save clips to", self.out_edit.text())
+        if not folder:
+            return  # cancelled: nothing changes
+        self.out_edit.setText(folder)
+        self._save_settings()
+        self.statusBar().showMessage(f"Clips will be saved to {folder}")
+
+    # ------------------------------------------------------------ updates
+
+    def _silent_update_checks(self) -> None:
+        """One silent background check for yt-dlp and Cut2Clip
+        updates. Only pops up when a newer version is found."""
+        if not self.isVisible():
+            return
+        self._on_ytdlp_check(silent=True)
+        self._on_app_check(silent=True)
+
+    def _refresh_ytdlp_label(self) -> None:
+        version = updates.installed_ytdlp_version()
+        self.ytdlp_label.setText(
+            f"yt-dlp: {version}" if version else "yt-dlp: not installed")
+
+    # --- Device & GPU ---
+
+    def _start_device_detection(self, force: bool = False) -> None:
+        """Detect CPU/GPU/CUDA on a worker thread so the window
+        opens promptly: detection imports torch and can run
+        nvidia-smi twice (5 s timeout each), which stalls window
+        construction for seconds on a PC with torch installed.
+        The labels read "Detecting…" until it finishes, and the
+        Refresh button is disabled while a detection is running.
+        A detection already in flight is not started twice."""
+        if (self._device_worker is not None
+                and self._device_worker.isRunning()):
+            return
+        self.device_cpu_label.setText("CPU: Detecting…")
+        self.device_gpu_label.setText("GPU: Detecting…")
+        self.device_cuda_label.setText("CUDA: Detecting…")
+        self.device_refresh_button.setEnabled(False)
+        worker = DeviceDetectWorker(force=force)
+        worker.finished_info.connect(self._on_device_detected)
+        worker.finished.connect(lambda: self._workers.remove(worker))
+        worker.finished.connect(
+            lambda: self.device_refresh_button.setEnabled(True))
+        self._workers.append(worker)
+        self._device_worker = worker
+        worker.start()
+
+    def _on_device_detected(self, info) -> None:
+        """Fill the Device & GPU lines once detection finishes
+        (the worker already cached the result)."""
+        self._refresh_device_labels()
+        self._update_device_warning()
+
+    def _refresh_device_labels(self) -> None:
+        """Fill the Detected CPU / GPU / CUDA lines from the cached
+        detection (no subprocess runs here: detection happens on
+        the DeviceDetectWorker, or not at all when uncached)."""
+        info = device_info.get_info()
+        self.device_cpu_label.setText(f"CPU: {info.cpu_display}")
+        self.device_gpu_label.setText(f"GPU: {info.gpu_display}")
+        self.device_cuda_label.setText(f"CUDA: {info.cuda_display}")
+
+    def _on_device_refresh(self) -> None:
+        """Re-detect the hardware on a worker thread and update
+        the Detected lines and the warning when it finishes."""
+        self._start_device_detection(force=True)
+
+    def _update_device_warning(self) -> None:
+        """Show the fallback warning only when the picked Device
+        mode cannot be honoured — CUDA picked, but no CUDA GPU
+        was found, or ctranslate2 reports no usable CUDA device
+        (so transcription would fall back to CPU). Auto falls
+        back to CPU by design, so it never warns. While a
+        detection is still running (or has not run yet) there is
+        nothing to judge yet: the warning is re-evaluated when
+        it finishes."""
+        if (not device_info.is_cached()
+                or (self._device_worker is not None
+                    and self._device_worker.isRunning())):
+            self.device_warning_label.setVisible(False)
+            return
+        if self.device_combo.currentData() == "cuda":
+            backend, reason = device_info.resolve_device("cuda")
+            if backend != "cuda":
+                self.device_warning_label.setText(reason)
+                self.device_warning_label.setVisible(True)
+                return
+        self.device_warning_label.setVisible(False)
+
+    def _update_active_backend(self, from_run: bool = True) -> None:
+        """Show what the last run actually used. After a clip
+        finishes (``from_run``), prefer what transcribe_words()
+        really resolved to; after Detect — no transcription has
+        run yet — resolve the current Device setting instead, so
+        a stale record from an earlier run is never shown. When
+        detection has not finished yet there is nothing to
+        resolve from: leave the line alone rather than
+        triggering a slow synchronous detection on the GUI
+        thread (it updates on the next Detect or finished clip,
+        by which time detection is done)."""
+        if not device_info.is_cached():
+            return
+        if from_run:
+            resolved = captions.last_resolved_device()
+            if resolved is not None:
+                backend = resolved.get("device") or "cpu"
+                self.device_active_label.setText(
+                    "Active backend: "
+                    + device_info.active_backend_text(backend))
+                return
+        backend, _reason = device_info.resolve_device(
+            self.device_combo.currentData())
+        self.device_active_label.setText(
+            "Active backend: " + device_info.active_backend_text(backend))
+
+    # --- yt-dlp ---
+
+    def _on_ytdlp_check(self, silent: bool = False) -> None:
+        self.ytdlp_check_button.setEnabled(False)
+        if not silent:
+            self.statusBar().showMessage("Checking for yt-dlp updates…")
+        worker = YtDlpCheckWorker()
+        worker.result.connect(
+            lambda res: self._on_ytdlp_check_result(res, silent=silent))
+        worker.finished.connect(lambda: self._workers.remove(worker))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_ytdlp_check_result(self, result: dict,
+                               silent: bool = False) -> None:
+        self.ytdlp_check_button.setEnabled(True)
+        installed = result.get("installed")
+        latest = result.get("latest")
+        if installed:
+            self._refresh_ytdlp_label()
+        if latest is None:
+            # No network (or PyPI unreachable): silent checks stay
+            # silent; a manual check gets a status-bar note only.
+            if not silent:
+                self.statusBar().showMessage(
+                    "Could not reach PyPI to check yt-dlp.")
+            return
+        if installed is None or updates.is_newer(latest, installed):
+            self._ytdlp_latest = latest
+            self.ytdlp_update_button.setEnabled(True)
+            have = installed or "not installed"
+            self.statusBar().showMessage(
+                f"yt-dlp {latest} is available (you have {have}).")
+            self._offer_ytdlp_update(latest, have)
+        else:
+            self._ytdlp_latest = None
+            self.ytdlp_update_button.setEnabled(False)
+            if not silent:
+                self.statusBar().showMessage(
+                    f"yt-dlp is up to date ({installed}).")
+
+    def _offer_ytdlp_update(self, latest: str, installed: str) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("yt-dlp update available")
+        box.setText(f"yt-dlp {latest} is available (you have {installed}).")
+        box.setInformativeText("Update now?")
+        update_btn = box.addButton("Update now", QMessageBox.AcceptRole)
+        box.addButton("Later", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is update_btn:
+            self._on_ytdlp_update()
+
+    def _on_ytdlp_update(self) -> None:
+        if updates.update_method() == "release":
+            # Frozen bundle: pip cannot replace the bundled yt-dlp.
+            box = QMessageBox(self)
+            box.setWindowTitle("yt-dlp is bundled with Cut2Clip")
+            box.setText(
+                "The installed app bundles yt-dlp, so it cannot be "
+                "updated on its own.")
+            box.setInformativeText(
+                "yt-dlp updates ship with the next Cut2Clip release. "
+                "Check for a Cut2Clip update instead?")
+            app_btn = box.addButton("Check for Cut2Clip update",
+                                    QMessageBox.AcceptRole)
+            box.addButton("Close", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is app_btn:
+                self._on_app_check()
+            return
+        self.ytdlp_update_button.setEnabled(False)
+        self.statusBar().showMessage("Updating yt-dlp…")
+        worker = YtDlpUpdateWorker()
+        worker.progress.connect(self._on_ytdlp_update_progress)
+        worker.finished_update.connect(self._on_ytdlp_updated)
+        worker.finished.connect(lambda: self._workers.remove(worker))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_ytdlp_update_progress(self, pct: int, label: str) -> None:
+        if label == "Installing…":
+            self.statusBar().showMessage("Installing yt-dlp…")
+        elif pct:
+            self.statusBar().showMessage(
+                f"Downloading yt-dlp update — {pct}% ({label})")
+        else:
+            self.statusBar().showMessage(
+                f"Downloading yt-dlp update ({label})")
+
+    def _on_ytdlp_updated(self, ok: bool, message: str) -> None:
+        self._refresh_ytdlp_label()
+        if ok:
+            self._ytdlp_latest = None
+            self.ytdlp_update_button.setEnabled(False)
+            new = updates.installed_ytdlp_version()
+            self.statusBar().showMessage(
+                f"yt-dlp updated to {new}." if new else "yt-dlp updated.")
+        else:
+            self.ytdlp_update_button.setEnabled(True)
+            QMessageBox.warning(self, "yt-dlp update failed", message)
+
+    # --- Cut2Clip ---
+
+    def _on_app_check(self, silent: bool = False) -> None:
+        self.app_check_button.setEnabled(False)
+        if not silent:
+            self.statusBar().showMessage("Checking for Cut2Clip updates…")
+        worker = AppUpdateCheckWorker(__version__)
+        worker.result.connect(
+            lambda res: self._on_app_check_result(res, silent=silent))
+        worker.finished.connect(lambda: self._workers.remove(worker))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_app_check_result(self, result: dict,
+                             silent: bool = False) -> None:
+        self.app_check_button.setEnabled(True)
+        if result.get("error"):
+            if not silent:
+                self.statusBar().showMessage(
+                    "Could not check for updates (no network?).")
+            return
+        if result.get("available"):
+            version = result["version"]
+            self.app_version_label.setText(
+                f"Cut2Clip v{__version__} — v{version} available")
+            self.statusBar().showMessage(f"Cut2Clip v{version} is available.")
+            self._offer_app_update(result)
+        elif not silent:
+            self.app_version_label.setText(
+                f"Cut2Clip v{__version__} — up to date")
+            self.statusBar().showMessage("Cut2Clip is up to date.")
+
+    def _offer_app_update(self, result: dict) -> None:
+        notes = (result.get("notes") or "").strip()
+        if len(notes) > 500:
+            notes = notes[:500] + "…"
+        box = QMessageBox(self)
+        box.setWindowTitle("Cut2Clip update available")
+        box.setText(f"Cut2Clip v{result['version']} is available "
+                    f"(you have v{__version__}).")
+        box.setInformativeText(notes or "See the release notes on GitHub.")
+        download_btn = box.addButton("Download & Install",
+                                     QMessageBox.AcceptRole)
+        box.addButton("Later", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is download_btn:
+            self._download_app_update(result)
+
+    def _download_app_update(self, result: dict) -> None:
+        asset_name = updates.installer_asset_name(result["version"])
+        url = (result.get("assets") or {}).get(asset_name)
+        if not url:
+            QMessageBox.warning(
+                self, "Installer not found",
+                f"The release has no {asset_name} installer to download.")
+            return
+        folder = QStandardPaths.writableLocation(
+            QStandardPaths.DownloadLocation) or os.path.join(
+                os.path.expanduser("~"), "Downloads")
+        os.makedirs(folder, exist_ok=True)
+        dest = os.path.join(folder, asset_name)
+        self.statusBar().showMessage(f"Downloading {asset_name}…")
+        worker = AppDownloadWorker(url, dest)
+        worker.progress.connect(self._on_app_download_progress)
+        worker.finished_file.connect(self._on_app_downloaded)
+        worker.failed.connect(self._on_app_download_failed)
+        worker.finished.connect(lambda: self._workers.remove(worker))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_app_download_progress(self, pct: int, label: str) -> None:
+        self.statusBar().showMessage(
+            f"Downloading Cut2Clip update — {pct}% ({label})")
+
+    def _on_app_downloaded(self, path: str) -> None:
+        self.statusBar().showMessage(
+            f"Downloaded {os.path.basename(path)}.")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        QMessageBox.information(
+            self, "Installer downloaded",
+            "The installer is in your Downloads folder.\n\n"
+            "Close Cut2Clip, then run the installer to upgrade.")
+
+    def _on_app_download_failed(self, message: str) -> None:
+        QMessageBox.warning(self, "Download failed", message)
+        self.statusBar().showMessage("Cut2Clip update download failed.")

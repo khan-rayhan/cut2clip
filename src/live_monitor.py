@@ -47,7 +47,13 @@ class LiveMonitor:
                  model: str = "tiny",
                  caption_style: str = "hormozi",
                  process_fn=None, performance_mode: str = "auto",
-                 device: str = "auto"):
+                 device: str = "auto",
+                 aspect: str = "vertical",
+                 caption_language: str | None = None,
+                 effects: list | None = None,
+                 music_path: str | None = None,
+                 music_volume: float = 0.25,
+                 caption_custom: dict | None = None):
         self.url = url
         self.out_dir = out_dir
         self.velocity = ChatVelocity(z_threshold=z_threshold)
@@ -58,6 +64,12 @@ class LiveMonitor:
         self.caption_style = caption_style
         self.performance_mode = performance_mode
         self.device = device
+        self.aspect = aspect
+        self.caption_language = caption_language
+        self.effects = list(effects or [])
+        self.music_path = music_path
+        self.music_volume = music_volume
+        self.caption_custom = caption_custom
         self._process_fn = process_fn   # tests inject a fake; default process_clip
         self._raw_dir = os.path.join(out_dir, "_raw")
         self._dry_run = False
@@ -176,6 +188,10 @@ class LiveMonitor:
         fn(raw, out_path, model=self.model, caption_style=self.caption_style,
            log=print, performance_mode=self.performance_mode,
            device=self.device,
+           aspect=self.aspect, caption_language=self.caption_language,
+           effects=self.effects, music_path=self.music_path,
+           music_volume=self.music_volume,
+           caption_custom=self.caption_custom,
            progress_cb=lambda frac, label: self._emit(
                {"type": "progress", "pct": int(round(frac * 100)),
                 "label": label}))

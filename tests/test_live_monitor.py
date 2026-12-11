@@ -100,8 +100,13 @@ def test_live_clip_goes_through_processing(tmp_path):
 
     def fake_process(raw, out, model, log, caption_style="hormozi",
                      performance_mode="auto", device="auto",
-                     progress_cb=None):
+                     progress_cb=None, aspect="vertical",
+                     caption_language=None, effects=None,
+                     music_path=None, music_volume=0.25,
+                     caption_custom=None):
         calls.append((raw, out, model, caption_style))
+        assert aspect == "vertical"  # defaults reach process_clip
+        assert caption_custom is None  # no custom style picked
         assert os.path.exists(raw)
         with open(out, "wb") as fh:
             fh.write(b"processed")
@@ -125,7 +130,7 @@ def test_failed_processing_keeps_the_raw_cut(tmp_path):
     out_dir = tmp_path / "clips"
     out_path = str(out_dir / "live-y.mp4")
 
-    def boom(raw, out, model, log, caption_style="hormozi"):
+    def boom(raw, out, model, log, caption_style="hormozi", **_kwargs):
         raise RuntimeError("whisper exploded")
 
     monitor = LiveMonitor("u", str(out_dir), process_fn=boom)

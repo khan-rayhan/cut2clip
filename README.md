@@ -21,6 +21,7 @@ Just install, paste a link, and your clips are ready. Built with the
 GSD workflow — see `.planning/`.
 
 ## Status
+- **v1.0.5** (2026-12-12) — Full v2: local file upload, aspect ratio (9:16/1:1/16:9) and caption language choice, in-app review with preview, reframing keyframes and Shift/Zoom re-render, cinematic effects and background music with ducking, full caption customisation, Enter-to-Detect; plus per-run "Save to…", yt-dlp and Cut2Clip self-update checks, Device & GPU visibility, download progress for the Whisper model and yt-dlp updates, and faster startup (see CHANGELOG).
 - **v1.0.4** (2026-11-24) — Header logo (text-only wordmark with a real-text tagline), live-chat packaging fix, download progress with megabytes, and recorder error reporting (see CHANGELOG).
 - **Phase 1 done**: ingestion plus highlight detection.
 - **Phase 2 done**: live rolling buffer plus chat spike detector

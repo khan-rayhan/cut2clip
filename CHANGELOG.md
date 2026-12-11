@@ -1,5 +1,154 @@
 # Changelog
 
+## [Unreleased]
+
+## v1.0.5 — 2026-12-12
+
+### Added
+- Pre-Recorded tab: a "Save to…" button next to "Process Selected" /
+  "Auto-Clip Top 3" lets you choose where the next run's clips are
+  saved. The folder is remembered as the output folder, so it
+  sticks for later runs; cancelling the dialog changes nothing.
+- yt-dlp update check: the settings panel shows the installed
+  yt-dlp version with "Check" and "Update" buttons. Checking runs
+  in the background; when a newer version is found, a popup offers
+  to update it, and the app also checks once quietly after launch,
+  popping up only when an update exists. In the installed app the
+  bundled yt-dlp cannot be updated on its own, so the popup points
+  at the next Cut2Clip release instead.
+- Cut2Clip self-update: a "Check for updates" button (plus one
+  quiet check after launch) compares the app version with the
+  latest GitHub release. When a newer release exists, a popup
+  shows the version and release notes with "Download & Install",
+  which downloads the installer to the Downloads folder and
+  launches it, then asks you to close Cut2Clip so the installer
+  can upgrade.
+- Local file upload (v2): an "Upload file" button next to the URL
+  field, and drag-and-drop of a video file onto the window, let
+  you cut clips from a file on your PC instead of a link. Local
+  files (mp4/mov/mkv/webm/avi/m4v) are probed with ffprobe for
+  duration and then flow through the same Detect → windows →
+  process path as a URL, with the audio/transcript highlight
+  fallback (no heatmap for a local file).
+- Aspect ratio choice (v2): the settings panel has an Aspect
+  dropdown — Vertical 9:16 (1080×1920, the default), Square 1:1
+  (1080×1080), or Landscape 16:9 (1920×1080). The framing crop
+  still tracks the speaker in every shape, and the choice is
+  remembered.
+- Caption language choice (v2): a Language dropdown (Auto plus
+  English, Bangla, Hindi, Spanish, French, German, Portuguese,
+  Arabic, Japanese) passes the language to Whisper; Auto keeps
+  the old auto-detect behaviour.
+- Review step (v2): selecting a finished clip shows it in a
+  Review panel with a real in-app preview — play/pause, a seek
+  bar and a time readout (QMediaPlayer) — plus Shift and Zoom
+  sliders and a "Re-render" button that cuts that one clip again
+  with the adjusted framing, saved next to the original with
+  "-reframed" in its name. Live clips can be previewed but not
+  re-rendered (their raw segment is gone). Double-click to open
+  externally still works. If a clip cannot be played, the panel
+  falls back to an extracted-frame strip instead of crashing.
+- Cinematic effects (v2): an Effects dropdown in the settings
+  panel — None, Vignette, Warm grade, Film grain, Letterbox,
+  Cinematic (grade + vignette + grain) and Glow — applied with
+  FFmpeg filters inside the existing single encode pass, off by
+  default.
+- Background music (v2): a Music picker in the settings panel
+  (Browse / Clear, plus a volume control, default 0.25) mixes a
+  chosen audio file under the voice in the same single encode
+  pass, ducking the music while someone speaks (FFmpeg
+  sidechaincompress). No tracks are bundled — you pick your own
+  file.
+- Manual reframing keyframes (Review): drag the preview video
+  left or right to set a framing keyframe at the playhead, or use
+  "Add keyframe" to set one from the Shift/Zoom sliders. Keyframes
+  show as ticks on the seek bar; "Clear keyframes" drops them.
+  Re-render interpolates the crop between keyframes (anchored at
+  the Shift/Zoom values at the start), still in the same single
+  encode — the sliders keep working as the whole-clip framing.
+- Full caption customisation (Style): a "Custom" caption style
+  opens controls for the font (from the fonts installed on the
+  machine), size, text colour, highlight colour, outline colour,
+  outline width, and glow (ASS blur). The four presets are
+  unchanged, and custom values are remembered like the other
+  settings. A per-word colour gradient is not offered: ASS gives
+  each word one colour, so it cannot be done without a second
+  encode pass.
+- Pressing Enter in the URL field now starts Detect, matching the
+  Detect button. Detect ignores a second trigger while a probe is
+  already running, so Enter (or a dropped file) mid-probe cannot
+  start a second ProbeWorker.
+- Device & GPU visibility (Settings tab): a new "Device & GPU"
+  group shows the detected CPU (name + cores), GPU (name + memory,
+  or "No GPU detected") and CUDA ("Available x.y" / "Not
+  available"), with a Refresh button to re-detect. A warning
+  appears only when the picked Device mode cannot be honoured
+  (CUDA picked but no CUDA GPU found — falling back to CPU). An
+  "Active backend" line shows what the last run actually used
+  ("CUDA — <GPU name>" or "CPU — no GPU in use"), updated after
+  Detect and after each finished clip; before any run it reads
+  "Not run yet". The Device combo itself is unchanged.
+- Download progress for every download: the first caption run now
+  shows the Whisper model downloading live in the progress bar
+  ("Downloading Whisper model… 24.5 / 78.5 MB") instead of the bar
+  freezing; when the model is already cached nothing is downloaded
+  and nothing changes. The yt-dlp update (Settings tab) now
+  downloads the new wheel first and shows "Downloading yt-dlp
+  update — 68% (12.4 / 18.2 MB)", then "Installing…" while pip
+  installs it; the installed app still cannot update its bundled
+  yt-dlp on its own, so that path is unchanged.
+
+### Changed
+- The window title now reads "40-second clips" instead of
+  "40-second vertical clips", since clips can be square or
+  landscape too.
+- The main window is now one scrollable flow page: four numbered
+  sections in order (1 Source, 2 Style, 3 Review, 4 Finished
+  clips) under a "Make Clips" page. Navigation is a sidebar down
+  the left edge — Make Clips, Live Monitor, Settings listed
+  vertically with horizontal labels (the old vertical tabs
+  rendered the text rotated) — switching a stacked page; live
+  detection still jumps to Live Monitor. All options, buttons and
+  settings are unchanged, only grouped; the scroll bar matches
+  the Liquid Glass theme.
+- Removed the unused `QSpinBox` import from the main window.
+
+### Fixed
+- Detect now shows feedback instantly: the old results clear, the
+  progress bar appears at 0% and the status bar says the video is
+  being analyzed, instead of the window sitting unchanged until
+  the probe returns.
+- The highlight, live-clip and finished-clip lists now use
+  uniform item sizes, so long lists stay smooth. (An earlier
+  attempt used `setViewportUpdateMode`, which does not exist in
+  the project's PySide6 and crashed the window on launch — it
+  was replaced with the working Qt6 API.)
+- Device & GPU: picking CUDA no longer trusts a detected GPU
+  alone — the choice is now verified through ctranslate2, the
+  same check Whisper itself uses, so a machine with a GPU
+  present but a broken CUDA runtime falls back to CPU with a
+  warning instead of failing the transcription. The CUDA line
+  also no longer claims "Available" when a GPU was found but no
+  CUDA version could be read: it reads "GPU found, CUDA version
+  unknown".
+- The window now opens faster: Device & GPU detection runs in
+  the background instead of stalling window construction (on a
+  PC with torch installed the import alone could hold the
+  window back for seconds), and the labels fill in once it
+  finishes — they read "Detecting…" meanwhile. The blurred
+  background artwork is also computed at half resolution and
+  cached, which is visually identical for the soft glass wash
+  and roughly halves the remaining construction time.
+- A failed Cut2Clip installer download no longer leaves a
+  partial file in the Downloads folder: downloads go to a temp
+  file and are renamed into place only when complete.
+- The "Active backend" line now updates when a clip fails after
+  transcription, instead of only when one finishes.
+- The yt-dlp updater now refuses to run pip in the installed
+  (frozen) app, instead of relying only on the Settings button
+  being hidden: in the installed app it reports that yt-dlp
+  updates ship with the next Cut2Clip release.
+
 ## v1.0.4 — 2026-11-24
 
 ### Fixed

@@ -9,7 +9,10 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import sys
 import time
+import urllib.error
+from types import ModuleType
 from unittest import mock
 
 import pytest
@@ -153,15 +156,50 @@ def test_window_detect_invalid_url(app):
     window.close()
 
 
+def test_enter_in_url_field_starts_detect(app):
+    """Enter in the URL field triggers Detect (from the pasted
+    minimal-UI demo). The handler is mocked so no probe starts."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestEnter")
+    window.url_edit.setText("https://example.invalid/not-a-video")
+    with mock.patch.object(window, "_on_detect") as detect:
+        QTest.keyClick(window.url_edit, Qt.Key.Key_Return)
+        assert detect.call_count == 1
+    window.close()
+
+
+def test_detect_ignores_reentry_while_running(app):
+    """A second _on_detect while the probe runs (button disabled)
+    must not start another ProbeWorker."""
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestReentry")
+    window.url_edit.setText("https://example.invalid/not-a-video")
+    window._on_detect()
+    assert not window.detect_button.isEnabled()
+    # Only ProbeWorkers count here: the DeviceDetectWorker also
+    # lives in _workers while its first detection runs.
+    probes = lambda: [w for w in window._workers
+                      if isinstance(w, ProbeWorker)]
+    assert len(probes()) == 1
+    window._on_detect()  # re-entry: Enter pressed or file dropped mid-probe
+    assert len(probes()) == 1
+    ok = _wait_for(lambda: "Could not detect" in window.info_label.text(),
+                   timeout=20.0)
+    assert ok, f"status stayed: {window.info_label.text()}"
+    assert window.detect_button.isEnabled()
+    window.close()
+
+
 def test_caption_combo_and_roundtrip(app):
     from PySide6.QtCore import QSettings
 
     org, name = "ShortsAppTest", "TestCaptionStyle"
     QSettings(org, name).clear()  # a previous run saved "neon" here
     first = MainWindow(settings_org=org, settings_app=name)
-    assert first.caption_combo.count() == 4
-    assert [first.caption_combo.itemText(i) for i in range(4)] == [
-        "Hormozi", "TikTok", "Karaoke", "Neon"]
+    assert first.caption_combo.count() == 5
+    assert [first.caption_combo.itemText(i) for i in range(5)] == [
+        "Hormozi", "TikTok", "Karaoke", "Neon", "Custom"]
     assert first.caption_combo.currentData() == "hormozi"
     assert first.caption_combo.currentText() == "Hormozi"
     first.caption_combo.setCurrentIndex(first.caption_combo.findData("neon"))
@@ -189,7 +227,11 @@ def test_auto_top3_processes_first_three_windows(app, tmp_path):
 
         def __init__(self, url, start, end, out_path, model="tiny",
                      caption_style="hormozi", device="auto",
-                     performance_mode="auto"):
+                     performance_mode="auto", aspect="vertical",
+                     caption_language=None, effects="none",
+                     music_path=None, music_volume=0.25,
+                     framing_offset=0.0, framing_zoom=1.0,
+                     framing_keyframes=None, caption_custom=None):
             super().__init__()
             self.out_path = out_path
             FakeWorker.created.append(caption_style)
@@ -279,3 +321,519 @@ def test_existing_clip_output_is_not_overwritten(tmp_path):
     second = _unused_output_path(str(original))
     assert second.endswith("clip-00-20-2.mp4")
     assert original.read_bytes() == b"previous export"
+
+
+# ------------------------------------------------------- save location + updates
+
+
+def test_save_to_button_updates_output_folder(app, tmp_path):
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestSaveTo")
+    assert window.save_to_button is not None
+    assert window.save_to_button.text() == "Save to…"
+    target = str(tmp_path / "clips")
+    with mock.patch("src.gui.main_window.QFileDialog.getExistingDirectory",
+                    return_value=target):
+        window._on_save_to()
+    assert window.out_edit.text() == target
+    assert "Clips will be saved to" in window.statusBar().currentMessage()
+    window.close()
+
+
+def test_save_to_cancel_changes_nothing(app):
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestSaveTo2")
+    before = window.out_edit.text()
+    with mock.patch("src.gui.main_window.QFileDialog.getExistingDirectory",
+                    return_value=""):
+        window._on_save_to()
+    assert window.out_edit.text() == before
+    window.close()
+
+
+def test_update_controls_exist(app):
+    from src import __version__, updates
+
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestUpdates")
+    assert "yt-dlp:" in window.ytdlp_label.text()
+    assert updates.installed_ytdlp_version() in window.ytdlp_label.text()
+    assert window.ytdlp_check_button is not None
+    assert window.ytdlp_update_button is not None
+    assert not window.ytdlp_update_button.isEnabled()
+    assert window.app_check_button is not None
+    assert __version__ in window.app_version_label.text()
+    window.close()
+
+
+def test_ytdlp_check_result_newer_offers_update(app):
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestYtNew")
+    with mock.patch("src.gui.main_window.QMessageBox"):
+        window._on_ytdlp_check_result(
+            {"installed": "2026.11.23", "latest": "2026.11.24"})
+    assert window.ytdlp_update_button.isEnabled()
+    assert "2026.11.24" in window.statusBar().currentMessage()
+    window.close()
+
+
+def test_ytdlp_check_result_up_to_date(app):
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestYtOk")
+    window._on_ytdlp_check_result(
+        {"installed": "2026.11.23", "latest": "2026.11.23"})
+    assert not window.ytdlp_update_button.isEnabled()
+    assert "up to date" in window.statusBar().currentMessage()
+    window.close()
+
+
+def test_ytdlp_check_result_no_network(app):
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestYtNet")
+    window._on_ytdlp_check_result(
+        {"installed": "2026.11.23", "latest": None})
+    assert "Could not reach PyPI" in window.statusBar().currentMessage()
+    window.close()
+
+
+def test_app_check_result_available(app):
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestAppNew")
+    with mock.patch("src.gui.main_window.QMessageBox"):
+        window._on_app_check_result(
+            {"available": True, "version": "1.0.6", "tag": "v1.0.6",
+             "notes": "New stuff.", "assets": {}})
+    assert "1.0.6" in window.app_version_label.text()
+    assert "available" in window.statusBar().currentMessage()
+    window.close()
+
+
+def test_app_check_result_up_to_date(app):
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestAppOk")
+    window._on_app_check_result(
+        {"available": False, "version": "1.0.5", "tag": "v1.0.5",
+         "notes": "", "assets": {}})
+    assert "up to date" in window.statusBar().currentMessage()
+    window.close()
+
+
+def test_app_check_result_error(app):
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestAppErr")
+    window._on_app_check_result({"error": "boom"})
+    assert "Could not check" in window.statusBar().currentMessage()
+    window.close()
+
+
+def test_ytdlp_update_frozen_offers_app_check(app):
+    window = MainWindow(settings_org="ShortsAppTest", settings_app="TestFrozen")
+    with mock.patch("src.updates.is_frozen", return_value=True), \
+         mock.patch("src.gui.main_window.QMessageBox") as box_cls, \
+         mock.patch.object(window, "_on_app_check") as app_check:
+        box = box_cls.return_value
+        box.clickedButton.return_value = box.addButton.return_value
+        window._on_ytdlp_update()
+        first_button = box.addButton.call_args_list[0].args[0]
+        assert "Cut2Clip update" in first_button
+        app_check.assert_called_once()
+    window.close()
+
+
+# ------------------------------------------------------------ Device & GPU
+
+from src import device_info
+from src.device_info import DeviceInfo
+
+_GPU_INFO = DeviceInfo(
+    cpu_name="Intel Core i7-12700H", cpu_cores=14,
+    gpus=[{"name": "NVIDIA GeForce RTX 4060", "memory_mb": 8192}],
+    cuda_available=True, cuda_version="12.4",
+    onnx_providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+
+_NO_GPU_INFO = DeviceInfo(
+    cpu_name="Intel Core i5-8250U", cpu_cores=4,
+    gpus=[], cuda_available=False, cuda_version=None,
+    onnx_providers=["CPUExecutionProvider"])
+
+
+def _make_ctranslate2(count):
+    """A fake ctranslate2 reporting *count* CUDA devices."""
+    mod = ModuleType("ctranslate2")
+    mod.get_cuda_device_count = lambda: count
+    return mod
+
+
+def _device_window(app, name, info, clear_settings=True):
+    """A MainWindow whose detection is mocked to *info*.
+
+    Detection is cached module-wide, so the cache is cleared first:
+    otherwise a real (or earlier mocked) result would leak in.
+    Settings are cleared too (unless *clear_settings* is False):
+    closeEvent saves the Device combo, so a previous run's choice
+    would otherwise leak into this one. Detection runs on a
+    worker thread, so this waits until the labels fill in;
+    ctranslate2 is mocked to match the mocked hardware (a GPU
+    means a usable CUDA device), since resolve_device() verifies
+    CUDA through it."""
+    from PySide6.QtCore import QSettings
+
+    if clear_settings:
+        QSettings("ShortsAppTest", name).clear()
+    device_info._CACHED = None
+    patcher = mock.patch.object(device_info, "detect",
+                                return_value=info)
+    patcher.start()
+    ct_patcher = mock.patch.dict(
+        sys.modules,
+        {"ctranslate2": _make_ctranslate2(1 if info.gpus else 0)})
+    ct_patcher.start()
+    window = MainWindow(settings_org="ShortsAppTest", settings_app=name)
+    window._device_patcher = patcher
+    window._ct_patcher = ct_patcher
+    # Detection runs on a worker thread: wait until the labels
+    # fill in AND the worker has fully finished (the Refresh
+    # button is re-enabled on finished), so a click on Refresh
+    # right after this cannot be swallowed by a disabled button.
+    assert _wait_for(
+        lambda: window.device_cuda_label.text() not in (
+            "", "CUDA: Detecting…")
+        and window.device_refresh_button.isEnabled(),
+        timeout=10), "device labels never filled in"
+    return window
+
+
+def _close_device_window(window):
+    window._device_patcher.stop()
+    window._ct_patcher.stop()
+    device_info._CACHED = None
+    window.close()
+
+
+def _set_device(window, value):
+    window.device_combo.setCurrentIndex(
+        window.device_combo.findData(value))
+
+
+def test_device_gpu_group_exists(app):
+    """The Device & GPU group shows the detected hardware, the
+    active backend, and a hidden warning on the Settings tab."""
+    window = _device_window(app, "TestDeviceGroup", _GPU_INFO)
+    assert window.device_panel is not None
+    assert window.device_cpu_label.text() == (
+        "CPU: Intel Core i7-12700H (14 cores)")
+    assert window.device_gpu_label.text() == (
+        "GPU: NVIDIA GeForce RTX 4060 (8.0 GB)")
+    assert window.device_cuda_label.text() == "CUDA: Available 12.4"
+    assert window.device_active_label.text() == "Active backend: Not run yet"
+    assert window.device_refresh_button.text() == "Refresh"
+    # No warning: a GPU is present and Auto never warns.
+    assert window.device_warning_label.isHidden()
+    _close_device_window(window)
+
+
+def test_device_gpu_group_no_gpu(app):
+    window = _device_window(app, "TestDeviceNoGpu", _NO_GPU_INFO)
+    assert window.device_cpu_label.text() == (
+        "CPU: Intel Core i5-8250U (4 cores)")
+    assert window.device_gpu_label.text() == "GPU: No GPU detected"
+    assert window.device_cuda_label.text() == "CUDA: Not available"
+    _close_device_window(window)
+
+
+def test_device_refresh_button_reruns_detection(app):
+    """Refresh re-runs detection and the labels show the new result."""
+    window = _device_window(app, "TestDeviceRefresh", _GPU_INFO)
+    assert "RTX 4060" in window.device_gpu_label.text()
+    newer = DeviceInfo(
+        cpu_name="Intel Core i7-12700H", cpu_cores=14,
+        gpus=[{"name": "NVIDIA GeForce RTX 5070", "memory_mb": 12288}],
+        cuda_available=True, cuda_version="12.8",
+        onnx_providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+    window._device_patcher.stop()
+    device_info._CACHED = None
+    patcher = mock.patch.object(device_info, "detect", return_value=newer)
+    patcher.start()
+    window._device_patcher = patcher
+    window.device_refresh_button.click()
+    # Refresh re-detects on a worker thread: wait for the new result.
+    assert _wait_for(
+        lambda: "RTX 5070" in window.device_gpu_label.text(),
+        timeout=10)
+    assert window.device_gpu_label.text() == (
+        "GPU: NVIDIA GeForce RTX 5070 (12.0 GB)")
+    assert window.device_cuda_label.text() == "CUDA: Available 12.8"
+    _close_device_window(window)
+
+
+def test_device_warning_shown_for_cuda_without_gpu(app):
+    """CUDA picked with no GPU: the fallback warning appears."""
+    window = _device_window(app, "TestDeviceWarn", _NO_GPU_INFO)
+    assert window.device_warning_label.isHidden()
+    _set_device(window, "cuda")
+    assert not window.device_warning_label.isHidden()
+    assert "falling back" in window.device_warning_label.text()
+    _close_device_window(window)
+
+
+def test_device_warning_hidden_on_auto_and_cpu(app):
+    """Auto and CPU never warn, even with no GPU present."""
+    window = _device_window(app, "TestDeviceWarnOk", _NO_GPU_INFO)
+    _set_device(window, "cuda")
+    assert not window.device_warning_label.isHidden()
+    _set_device(window, "auto")
+    assert window.device_warning_label.isHidden()
+    _set_device(window, "cpu")
+    assert window.device_warning_label.isHidden()
+    _close_device_window(window)
+
+
+def test_device_warning_hidden_when_gpu_present(app):
+    """CUDA picked with a GPU present: no warning."""
+    window = _device_window(app, "TestDeviceWarnGpu", _GPU_INFO)
+    _set_device(window, "cuda")
+    assert window.device_warning_label.isHidden()
+    _close_device_window(window)
+
+
+def test_device_warning_updates_on_refresh(app):
+    """Refresh re-evaluates the warning: a GPU appearing clears it."""
+    window = _device_window(app, "TestDeviceWarnRefresh", _NO_GPU_INFO)
+    _set_device(window, "cuda")
+    assert not window.device_warning_label.isHidden()
+    window._device_patcher.stop()
+    device_info._CACHED = None
+    patcher = mock.patch.object(device_info, "detect",
+                                return_value=_GPU_INFO)
+    patcher.start()
+    window._device_patcher = patcher
+    # A GPU appearing means ctranslate2 can see CUDA too: swap
+    # that mock as well, or resolve_device() still falls back.
+    window._ct_patcher.stop()
+    ct_patcher = mock.patch.dict(
+        sys.modules, {"ctranslate2": _make_ctranslate2(1)})
+    ct_patcher.start()
+    window._ct_patcher = ct_patcher
+    window.device_refresh_button.click()
+    assert _wait_for(lambda: window.device_warning_label.isHidden(),
+                     timeout=10)
+    assert "RTX 4060" in window.device_gpu_label.text()
+    _close_device_window(window)
+
+
+def test_device_warning_shown_when_ctranslate2_reports_no_cuda(app):
+    """GPU present, but ctranslate2 reports no CUDA device: the
+    warning must show even though a GPU was found."""
+    from PySide6.QtCore import QSettings
+
+    QSettings("ShortsAppTest", "TestDeviceWarnCt2").clear()
+    device_info._CACHED = None
+    patcher = mock.patch.object(device_info, "detect",
+                                return_value=_GPU_INFO)
+    patcher.start()
+    ct_patcher = mock.patch.dict(
+        sys.modules, {"ctranslate2": _make_ctranslate2(0)})
+    ct_patcher.start()
+    window = MainWindow(settings_org="ShortsAppTest",
+                        settings_app="TestDeviceWarnCt2")
+    try:
+        assert _wait_for(
+            lambda: window.device_cuda_label.text() not in (
+                "", "CUDA: Detecting…"),
+            timeout=10)
+        _set_device(window, "cuda")
+        assert not window.device_warning_label.isHidden()
+        assert "ctranslate2" in window.device_warning_label.text()
+    finally:
+        patcher.stop()
+        ct_patcher.stop()
+        device_info._CACHED = None
+        window.close()
+
+
+def test_device_cuda_label_gpu_without_version(app):
+    """GPU found via nvidia-smi with no CUDA version: the label
+    must not claim CUDA is "Available"."""
+    info = DeviceInfo(
+        cpu_name="Intel Core i7-12700H", cpu_cores=14,
+        gpus=[{"name": "NVIDIA GeForce RTX 4060", "memory_mb": 8192}],
+        cuda_available=True, cuda_version=None,
+        onnx_providers=["CPUExecutionProvider"])
+    window = _device_window(app, "TestDeviceNoVersion", info)
+    assert window.device_cuda_label.text() == (
+        "CUDA: GPU found, CUDA version unknown")
+    _close_device_window(window)
+
+
+def test_window_constructs_without_blocking_on_slow_detection(app):
+    """Detection runs off the GUI thread: constructing the window
+    returns promptly even when detect() takes 3 s, and the
+    labels fill in when detection finishes."""
+    from PySide6.QtCore import QSettings
+
+    QSettings("ShortsAppTest", "TestSlowDetect").clear()
+    device_info._CACHED = None
+
+    def slow_detect():
+        time.sleep(3.0)
+        return _GPU_INFO
+
+    patcher = mock.patch.object(device_info, "detect",
+                                side_effect=slow_detect)
+    patcher.start()
+    ct_patcher = mock.patch.dict(
+        sys.modules, {"ctranslate2": _make_ctranslate2(1)})
+    ct_patcher.start()
+    window = None
+    try:
+        started = time.monotonic()
+        window = MainWindow(settings_org="ShortsAppTest",
+                            settings_app="TestSlowDetect")
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, (
+            f"window construction blocked {elapsed:.2f}s on detection")
+        # Detection still running: placeholders, not stale values.
+        assert window.device_cuda_label.text() == "CUDA: Detecting…"
+        assert window.device_refresh_button.isEnabled() is False
+        assert _wait_for(
+            lambda: window.device_cuda_label.text()
+            == "CUDA: Available 12.4",
+            timeout=10)
+        assert window.device_gpu_label.text() == (
+            "GPU: NVIDIA GeForce RTX 4060 (8.0 GB)")
+        # The Refresh button is re-enabled when the worker thread
+        # itself finishes, just after the labels fill in.
+        assert _wait_for(
+            lambda: window.device_refresh_button.isEnabled(),
+            timeout=10)
+    finally:
+        patcher.stop()
+        ct_patcher.stop()
+        device_info._CACHED = None
+        if window is not None:
+            window.close()
+
+
+def test_active_backend_updates_after_clip_done(app):
+    """After a clip finishes, the line shows what transcription
+    really ran on (mocked here), not just the Device setting."""
+    window = _device_window(app, "TestDeviceClipDone", _GPU_INFO)
+    _set_device(window, "cpu")
+    # _on_clip_done is a mid-run callback: _start_processing normally
+    # sets these counters before any worker can finish a clip.
+    window._done_clips = 0
+    window._failed_clips = 0
+    window._total_clips = 1
+    with mock.patch("src.captions.last_resolved_device",
+                    return_value={"device": "cuda",
+                                  "compute_type": "float16"}):
+        window._on_clip_done("/tmp/fake-clip.mp4")
+    assert window.device_active_label.text() == (
+        "Active backend: CUDA — NVIDIA GeForce RTX 4060")
+    with mock.patch("src.captions.last_resolved_device",
+                    return_value={"device": "cpu",
+                                  "compute_type": "int8"}):
+        window._on_clip_done("/tmp/fake-clip-2.mp4")
+    assert window.device_active_label.text() == (
+        "Active backend: CPU — no GPU in use")
+    _close_device_window(window)
+
+
+def test_active_backend_updates_after_clip_failed(app):
+    """A clip that fails after transcription still updates the
+    backend line from what transcription resolved to."""
+    window = _device_window(app, "TestDeviceClipFailed", _GPU_INFO)
+    _set_device(window, "cpu")
+    window._done_clips = 0
+    window._failed_clips = 0
+    window._total_clips = 1
+    with mock.patch("src.captions.last_resolved_device",
+                    return_value={"device": "cuda",
+                                  "compute_type": "float16"}), \
+            mock.patch("src.gui.main_window.QMessageBox.warning"):
+        window._on_clip_failed("boom")
+    assert window.device_active_label.text() == (
+        "Active backend: CUDA — NVIDIA GeForce RTX 4060")
+    _close_device_window(window)
+
+
+def test_active_backend_updates_after_live_clip(app):
+    """The live "clip" event updates the backend line the same way."""
+    window = _device_window(app, "TestDeviceLiveClip", _GPU_INFO)
+    with mock.patch("src.captions.last_resolved_device",
+                    return_value={"device": "cuda",
+                                  "compute_type": "float16"}):
+        window._on_live_event({"type": "clip",
+                               "path": "/tmp/live-clip.mp4"})
+    assert window.device_active_label.text() == (
+        "Active backend: CUDA — NVIDIA GeForce RTX 4060")
+    _close_device_window(window)
+
+
+def test_active_backend_after_detect_ignores_stale_run(app):
+    """After Detect, the line resolves the current Device setting —
+    a stale record from an earlier run is never shown."""
+    window = _device_window(app, "TestDeviceDetect", _GPU_INFO)
+    with mock.patch("src.captions.last_resolved_device",
+                    return_value={"device": "cuda",
+                                  "compute_type": "float16"}):
+        # Stale CUDA record, but the setting is CPU: CPU wins.
+        _set_device(window, "cpu")
+        window._on_windows([])
+        assert window.device_active_label.text() == (
+            "Active backend: CPU — no GPU in use")
+        # And with CUDA picked and a GPU present, CUDA shows.
+        _set_device(window, "cuda")
+        window._on_windows([])
+        assert window.device_active_label.text() == (
+            "Active backend: CUDA — NVIDIA GeForce RTX 4060")
+    _close_device_window(window)
+
+
+def test_device_combo_untouched(app):
+    """The Device combo itself is unchanged: 3 items, and the
+    choice round-trips through settings."""
+    window = _device_window(app, "TestDeviceCombo", _GPU_INFO)
+    assert window.device_combo.count() == 3
+    assert [window.device_combo.itemData(i) for i in range(3)] == [
+        "auto", "cpu", "cuda"]
+    assert [window.device_combo.itemText(i) for i in range(3)] == [
+        "Auto", "CPU", "CUDA"]
+    _set_device(window, "cuda")
+    window._save_settings()
+    _close_device_window(window)
+    second = _device_window(app, "TestDeviceCombo", _GPU_INFO,
+                            clear_settings=False)
+    assert second.device_combo.currentData() == "cuda"
+    _close_device_window(second)
+
+
+# ------------------------------------------------------------ AppDownloadWorker
+
+def test_app_download_worker_failure_leaves_no_partial_file(app, tmp_path):
+    """A failed installer download leaves no partial file in
+    Downloads."""
+    from src.gui.workers import AppDownloadWorker
+
+    dest = tmp_path / "Cut2Clip-Setup-1.0.6.exe"
+    failures = []
+    worker = AppDownloadWorker("https://example.invalid/setup.exe",
+                               str(dest))
+    worker.failed.connect(failures.append)
+    with mock.patch("src.updates.urllib.request.urlopen",
+                    side_effect=urllib.error.URLError("boom")):
+        _run_worker(worker)
+    assert failures, "worker should emit failed"
+    assert "boom" in failures[0]
+    assert not dest.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_app_download_worker_empty_file_is_removed(app, tmp_path):
+    """A download that "succeeds" with zero bytes is a failure
+    too, and the empty file must not be left behind."""
+    from src.gui.workers import AppDownloadWorker
+    from tests.test_updates import FakeResponse
+
+    dest = tmp_path / "Cut2Clip-Setup-1.0.6.exe"
+    failures = []
+    worker = AppDownloadWorker("https://example.invalid/setup.exe",
+                               str(dest))
+    worker.failed.connect(failures.append)
+    with mock.patch("src.updates.urllib.request.urlopen",
+                    return_value=FakeResponse(b"", content_length=0)):
+        _run_worker(worker)
+    assert failures, "worker should emit failed"
+    assert "empty" in failures[0]
+    assert not dest.exists()
