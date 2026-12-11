@@ -236,6 +236,10 @@ def test_download_file_failure(tmp_path):
         else:
             raise AssertionError("download should have raised")
     assert not (tmp_path / "x.exe").exists()
+    # No temp file left beside the destination either: on Windows
+    # an open temp file cannot be unlinked, so the failure path
+    # must close it before deleting it (see download_file).
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_download_file_mid_download_failure_leaves_no_partial(tmp_path):

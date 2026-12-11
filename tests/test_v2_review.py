@@ -109,6 +109,8 @@ def test_upload_button_sets_url_and_detects(app):
 
 def test_drop_accepts_video_only(app):
     """Drag-and-drop accepts video files and ignores other files."""
+    if not os.path.isfile(DEMO):
+        pytest.skip("demo clip not in repo (demo/ is not pushed)")
     window = _window("TestV2Drop")
 
     class _Mime:
@@ -139,7 +141,8 @@ def test_drop_accepts_video_only(app):
 def test_preview_plays_clip(app):
     """Selecting a finished VOD clip plays it in the preview pane
     and enables Re-render."""
-    assert os.path.isfile(DEMO), "demo clip missing"
+    if not os.path.isfile(DEMO):
+        pytest.skip("demo clip not in repo (demo/ is not pushed)")
     window = _window("TestV2Preview")
     window._clip_sources[DEMO] = {
         "source": DEMO, "start": 0.0, "end": 15.0, "reframe": True}

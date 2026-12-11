@@ -80,6 +80,27 @@ class _CapturingWorker(QThread):
         self.finished_file.emit(self.out_path)
 
 
+def test_font_combo_fallback_when_no_system_fonts(app):
+    """The Custom font picker is never empty: when the system
+    font database reports no families (Windows offscreen in
+    CI) it falls back to a fixed name list, and picking a
+    fallback name round-trips verbatim."""
+    from src.gui.main_window import _FontComboBox
+
+    combo = _FontComboBox()
+    assert combo.count() > 0  # real font database on this machine
+    # Simulate the empty-database case.
+    combo.clear()
+    assert combo.count() == 0
+    combo._font_fallback = True
+    combo.addItems(list(_FontComboBox.FALLBACK_FONTS))
+    assert combo.count() == len(_FontComboBox.FALLBACK_FONTS)
+    combo.setCurrentFont(QFont("Times New Roman"))
+    assert combo.currentFont().family() == "Times New Roman"
+    combo.setCurrentFont(QFont("Arial"))
+    assert combo.currentFont().family() == "Arial"
+
+
 def test_custom_panel_shows_for_custom_only(app):
     window = _window("TestCustomPanel")
     assert window.caption_combo.findData("custom") >= 0
@@ -159,6 +180,8 @@ def test_custom_caption_dict_is_none_for_presets(app):
 
 
 def test_keyframe_add_clear_and_label(app):
+    if not os.path.isfile(DEMO):
+        pytest.skip("demo clip not in repo (demo/ is not pushed)")
     window = _window("TestKeyframeButtons")
     _select_demo_clip(window)
     assert window.add_keyframe_button.isEnabled()

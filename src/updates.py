@@ -301,6 +301,18 @@ def download_file(url: str, dest_path: str, progress_cb=None,
                         progress_cb(downloaded, total)
         os.replace(tmp_path, dest_path)
     except Exception:
+        # Close the temp file BEFORE unlinking it: on Windows an
+        # open file cannot be deleted, so unlinking first leaves
+        # the partial temp file behind (the PermissionError was
+        # swallowed by the OSError handler below). On Linux the
+        # order never mattered, which is why this only failed
+        # on the Windows CI runner.
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            fd = None
         try:
             os.unlink(tmp_path)
         except OSError:

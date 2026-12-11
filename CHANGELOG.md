@@ -148,6 +148,17 @@
   (frozen) app, instead of relying only on the Settings button
   being hidden: in the installed app it reports that yt-dlp
   updates ship with the next Cut2Clip release.
+- The automated tests no longer need the demo video file: the
+  five tests that used `demo/rick-vertical-15s.mp4` now skip
+  when that file is absent (it is not shipped in the repo), so
+  the Windows build no longer fails on a fresh checkout.
+- The Custom caption font picker is never empty: on machines
+  where the system font database reports no fonts (the Windows
+  build runner), it offers a fixed list of common font names
+  instead of an empty dropdown.
+- A failed download no longer leaves a temp file behind on
+  Windows: the temp file is now closed before it is deleted
+  on failure (on Windows an open file cannot be deleted).
 
 ## v1.0.4 — 2026-11-24
 

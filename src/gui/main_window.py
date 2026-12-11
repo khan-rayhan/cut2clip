@@ -90,6 +90,44 @@ def _unused_output_path(path: str) -> str:
     return f"{stem}-{index}{suffix}"
 
 
+class _FontComboBox(QFontComboBox):
+    """Font picker for the Custom caption style.
+
+    A plain QFontComboBox is empty when the system font database
+    reports no families — that happens under the offscreen
+    platform plugin on the Windows CI runner, so the picker had
+    nothing to pick and the custom-settings roundtrip test
+    failed there (it passes on Linux, where fonts are present).
+    When the database is empty this falls back to a fixed list
+    of common font names, and currentFont()/setCurrentFont()
+    use the picked name verbatim instead of Qt's font matching
+    (which would substitute a different installed family and
+    break the save/load roundtrip for a name that is not
+    actually installed)."""
+
+    FALLBACK_FONTS = ("Arial", "Times New Roman", "Courier New",
+                      "Georgia", "Verdana")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._font_fallback = self.count() == 0
+        if self._font_fallback:
+            self.addItems(list(self.FALLBACK_FONTS))
+
+    def currentFont(self):  # noqa: N802 - Qt naming
+        if getattr(self, "_font_fallback", False):
+            return QFont(self.currentText())
+        return super().currentFont()
+
+    def setCurrentFont(self, font):  # noqa: N802 - Qt naming
+        if getattr(self, "_font_fallback", False):
+            index = self.findText(font.family())
+            if index >= 0:
+                self.setCurrentIndex(index)
+            return
+        super().setCurrentFont(font)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, settings_org: str = ORG, settings_app: str = APP):
         super().__init__()
@@ -529,7 +567,7 @@ class MainWindow(QMainWindow):
         font_label = QLabel("Font:")
         font_label.setObjectName("option")
         font_row.addWidget(font_label)
-        self.custom_font_combo = QFontComboBox()
+        self.custom_font_combo = _FontComboBox()
         self.custom_font_combo.setToolTip(
             "Caption font, from the fonts installed on this machine.")
         font_row.addWidget(self.custom_font_combo, 1)

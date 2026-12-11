@@ -70,6 +70,8 @@ def test_is_local_video(tmp_path):
 
 
 def test_probe_local_demo():
+    if not os.path.isfile(DEMO):
+        pytest.skip("demo clip not in repo (demo/ is not pushed)")
     info = ingestion.probe_local(DEMO)
     assert info.duration is not None
     assert abs(info.duration - 15.0) < 0.5
@@ -138,6 +140,8 @@ def test_clips_worker_local_file(app, tmp_path):
 
 
 def test_probe_worker_local_file(app):
+    if not os.path.isfile(DEMO):
+        pytest.skip("demo clip not in repo (demo/ is not pushed)")
     from PySide6.QtCore import QEventLoop, QTimer
     from src.gui.workers import ProbeWorker
 
