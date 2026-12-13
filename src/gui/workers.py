@@ -347,10 +347,14 @@ class AppDownloadWorker(QThread):
     finished_file = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, url: str, dest_path: str):
+    def __init__(self, url: str, dest_path: str,
+                 expected_sha256: str | None = None,
+                 expected_size: int | None = None):
         super().__init__()
         self.url = url
         self.dest_path = dest_path
+        self.expected_sha256 = expected_sha256
+        self.expected_size = expected_size
 
     def run(self) -> None:
         from .. import updates
@@ -364,8 +368,16 @@ class AppDownloadWorker(QThread):
                 else:
                     self.progress.emit(0, f"{downloaded // 1024} KB")
 
-            updates.download_file(self.url, self.dest_path,
-                                  progress_cb=_progress)
+            # Installer integrity: GitHub hosts only, size cap,
+            # and SHA-256/size verification when the release API
+            # reported them. A failed check deletes the download
+            # inside download_file, so it can never be launched.
+            updates.download_file(
+                self.url, self.dest_path, progress_cb=_progress,
+                allowed_hosts=updates.INSTALLER_ALLOWED_HOSTS,
+                max_bytes=updates.MAX_INSTALLER_BYTES,
+                expected_sha256=self.expected_sha256,
+                expected_size=self.expected_size)
             if os.path.getsize(self.dest_path) <= 0:
                 raise OSError("Downloaded installer is empty.")
             self.finished_file.emit(self.dest_path)

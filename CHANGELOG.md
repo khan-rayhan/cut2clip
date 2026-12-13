@@ -2,6 +2,58 @@
 
 ## [Unreleased]
 
+### Changed
+- New Claymorphism look for the whole app (chosen by Rayhan from
+  eight UI previews, finalised 2026-12-13): puffy pastel panels
+  — peach Source, baby-blue Style/Settings, mint Review/Device
+  & GPU, lilac Finished clips/Updates — with thick white borders,
+  26px rounded corners and soft clay shadows on a warm cream
+  page, replacing the space-artwork + Liquid Glass theme. Deep
+  plum text, Fredoka/Nunito font pairing with Segoe UI fallback
+  (no fonts bundled), and a darkened pink primary button
+  (#C22E63, 5.43:1 contrast on white; the preview pink #E85D8A
+  was only 3.3:1). Accent green and danger red were darkened to
+  pass 4.5:1 contrast too. All features are unchanged — this is
+  a visual theme change only, in plain PySide6 QSS with no new
+  dependency.
+- Section headings are larger (16px) for a clearer hierarchy,
+  and the Review section now shows an empty-state hint ("No
+  highlight windows yet — paste a URL or upload a file above,
+  then press Detect.") until highlight windows are found.
+
+### Fixed
+- Keyboard focus is now visible on buttons and lists (2px plum
+  focus ring), and disabled/placeholder text contrast was raised
+  from 2.85:1 to at least 4.5:1.
+- Closing the window now waits for every background worker
+  (silent yt-dlp/app update checks, probe and clip jobs), not
+  just device detection, so closing mid-check can no longer abort
+  with "QThread: Destroyed while thread is still running". If a
+  job outlasts the 30-second wait, the window stays open with a
+  status message instead of crashing.
+- Installer download integrity (ECC audit): update downloads
+  are https-only and restricted to GitHub hosts (including the
+  redirect target), capped at 1 GiB, and verified against the
+  SHA-256 digest and size reported by the GitHub release API
+  when available. An empty, oversized, or digest-mismatched
+  download is deleted and never launched. The yt-dlp wheel
+  download is likewise restricted to PyPI hosts with a size cap.
+- MediaPipe face-model download can no longer leave a corrupt
+  model behind: it downloads to a temp file with a timeout,
+  validates the TFLite header and size, then atomically renames
+  into place; a corrupt model from an older interrupted
+  download is detected and re-downloaded instead of silently
+  breaking face detection.
+- Every ffmpeg run now has a generous timeout scaled to the
+  clip length (music mix, caption burn, audio extract, section
+  cut, live clip cut, audio-energy decode, and the main encode),
+  so a hung ffmpeg reports an error with its last output
+  instead of hanging the clip job forever.
+- Removed the inaccurate `PERFORMANCE_AUDIT_SUMMARY.md` from the
+  project root; it claimed a list-virtualisation API was applied
+  that does not exist in PySide6 and would have crashed the app.
+
+
 ## v1.0.5 — 2026-12-12
 
 ### Added

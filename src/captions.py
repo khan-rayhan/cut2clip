@@ -31,6 +31,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
+from .performance import ffmpeg_timeout, run_ffmpeg
+
 # ASS colours are &HBBGGRR&.
 CAPTION_STYLES = ("hormozi", "tiktok", "karaoke", "neon")
 
@@ -591,7 +593,8 @@ def extract_audio(video_path: str, out_path: str | None = None) -> str:
                                         "shorts-audio.wav")
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", video_path,
            "-vn", "-ac", "1", "-ar", "16000", out_path]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),
+                          label="ffmpeg audio extract")
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg audio extract failed: {result.stderr[-300:]}")
     return out_path
@@ -642,7 +645,8 @@ def burn_captions(video_path: str, ass_path: str, output_path: str,
                "-vf", f"ass={filter_path(ass_path)}",
                *ffmpeg_video_args(performance_mode),
                "-c:a", "copy", "-movflags", "+faststart", output_path]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),
+                          label="ffmpeg caption burn")
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg caption burn failed: {result.stderr[-300:]}")
     if progress_cb is not None:

@@ -112,7 +112,8 @@ def _mock_wheel_download(total=_MB * 18, with_total=True):
     progress in two chunks, capturing the wheel path."""
     seen = {}
 
-    def fake_download(url, dest_path, progress_cb=None, timeout=30.0):
+    def fake_download(url, dest_path, progress_cb=None, timeout=30.0,
+                      **integrity_kwargs):
         seen["url"] = url
         seen["path"] = dest_path
         with open(dest_path, "wb") as out:
@@ -174,7 +175,8 @@ def test_update_progress_without_content_length():
 def test_update_wheel_download_failure_removes_temp_file():
     seen = {}
 
-    def failing_download(url, dest_path, progress_cb=None, timeout=30.0):
+    def failing_download(url, dest_path, progress_cb=None, timeout=30.0,
+                         **integrity_kwargs):
         seen["path"] = dest_path
         raise OSError("connection reset")
 

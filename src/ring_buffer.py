@@ -19,6 +19,8 @@ import threading
 import time
 from urllib.parse import urlparse
 
+from .performance import ffmpeg_timeout, run_ffmpeg
+
 SEGMENT_TIME = 10
 KEEP_SEGMENTS = 8  # 8 x 10s = 80s retained, above the 60s minimum
 
@@ -271,7 +273,11 @@ class RingBuffer:
             "-c:v", "libx264", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-movflags", "+faststart", out_path,
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        try:
+            result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(duration),
+                                  label="ffmpeg clip cut")
+        except RuntimeError as exc:
+            raise RingBufferError(str(exc)) from exc
         if result.returncode != 0:
             raise RingBufferError(f"ffmpeg clip cut failed: {result.stderr[-300:]}")
         return out_path

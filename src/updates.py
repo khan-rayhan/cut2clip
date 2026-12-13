@@ -9,12 +9,14 @@ crash the app or pop up a dialog.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PYPI_YTDLP_URL = "https://pypi.org/pypi/yt-dlp/json"
@@ -22,6 +24,19 @@ GITHUB_LATEST_RELEASE_URL = (
     "https://api.github.com/repos/khan-rayhan/cut2clip/releases/latest"
 )
 _USER_AGENT = "Cut2Clip"
+
+# Installer downloads may only come from GitHub: the release URL
+# itself is on github.com and redirects to GitHub's asset CDN.
+# Anything else means the release metadata was tampered with or
+# is malformed, and the file must never be launched.
+INSTALLER_ALLOWED_HOSTS = frozenset({
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+})
+# The v1.0.5 installer is ~278 MB; 1 GiB leaves generous room for
+# growth while still refusing an unbounded/hostile download.
+MAX_INSTALLER_BYTES = 1024 * 1024 * 1024
 
 # ---------------------------------------------------------------- versions
 
@@ -211,8 +226,12 @@ def update_ytdlp_pip(timeout: float = 300.0, progress_cb=None) -> tuple:
             progress_cb(downloaded, total, "downloading")
 
         try:
-            download_file(wheel_url, wheel_path,
-                          progress_cb=_download_progress)
+            download_file(
+                wheel_url, wheel_path,
+                progress_cb=_download_progress,
+                allowed_hosts=frozenset(
+                    {"pypi.org", "files.pythonhosted.org"}),
+                max_bytes=64 * 1024 * 1024)
         except Exception as exc:
             return False, f"Could not download the yt-dlp update: {exc}"
         progress_cb(0, None, "installing")
@@ -243,17 +262,30 @@ def latest_cut2clip_release(timeout: float = 10.0) -> dict | None:
     if not tag:
         return None
     assets = {}
+    asset_digests = {}
+    asset_sizes = {}
     for asset in data.get("assets") or []:
+        if not isinstance(asset, dict):
+            continue
         name = asset.get("name")
         url = asset.get("browser_download_url")
         if name and url:
             assets[name] = url
+            # GitHub reports "sha256:<hex>" for release assets;
+            # when present the installer download is verified
+            # against it before it can be launched.
+            if asset.get("digest"):
+                asset_digests[name] = str(asset["digest"])
+            if isinstance(asset.get("size"), int):
+                asset_sizes[name] = asset["size"]
     return {
         "tag": tag,
         "version": str(tag).lstrip("vV"),
         "name": data.get("name") or tag,
         "notes": data.get("body") or "",
         "assets": assets,
+        "asset_digests": asset_digests,
+        "asset_sizes": asset_sizes,
     }
 
 
@@ -269,8 +301,24 @@ def check_cut2clip_update(current_version: str,
     return release
 
 
+def _validate_download_url(url: str, allowed_hosts) -> None:
+    """Refuse anything but https, and (when given) hosts outside
+    the allowlist. Checked before any request is made."""
+    parsed = urllib.parse.urlparse(url or "")
+    if parsed.scheme != "https":
+        raise ValueError(
+            f"Refusing non-https download URL: {url!r}")
+    host = (parsed.hostname or "").lower()
+    if allowed_hosts is not None and host not in allowed_hosts:
+        raise ValueError(
+            f"Refusing download from untrusted host {host!r}")
+
+
 def download_file(url: str, dest_path: str, progress_cb=None,
-                  timeout: float = 30.0) -> str:
+                  timeout: float = 30.0, *,
+                  allowed_hosts=None, max_bytes: int | None = None,
+                  expected_sha256: str | None = None,
+                  expected_size: int | None = None) -> str:
     """Download a URL to ``dest_path`` in chunks, calling
     ``progress_cb(downloaded_bytes, total_bytes_or_None)`` as it
     goes. Returns the destination path; raises on failure.
@@ -279,26 +327,79 @@ def download_file(url: str, dest_path: str, progress_cb=None,
     renamed into place only on success, so a failed or
     interrupted download never leaves a partial file at
     ``dest_path`` (an existing file there is only replaced by a
-    complete download)."""
+    complete download).
+
+    Integrity (ECC audit, 2026-12-13): only https URLs are
+    accepted; when ``allowed_hosts`` is given the initial host
+    and the final host after redirects must both be in it;
+    ``max_bytes`` caps the download (checked against
+    Content-Length and again while streaming); an empty file is
+    a failure; and when ``expected_sha256`` (hex, optionally
+    "sha256:"-prefixed, as the GitHub release API reports it) or
+    ``expected_size`` is known, the download must match it
+    exactly or it is deleted and never renamed into place."""
+    _validate_download_url(url, allowed_hosts)
+    expected_digest = None
+    if expected_sha256:
+        expected_digest = str(expected_sha256).strip().lower()
+        if expected_digest.startswith("sha256:"):
+            expected_digest = expected_digest[len("sha256:"):]
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     downloaded = 0
+    hasher = hashlib.sha256() if expected_digest else None
     dest_dir = os.path.dirname(os.path.abspath(dest_path))
     fd, tmp_path = tempfile.mkstemp(prefix=".cut2clip-download-",
                                     dir=dest_dir)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as resp:
+            # Redirects were followed by urllib; the host that
+            # actually served the bytes must be trusted too.
+            geturl = getattr(resp, "geturl", None)
+            if allowed_hosts is not None and callable(geturl):
+                _validate_download_url(geturl(), allowed_hosts)
             total = resp.headers.get("Content-Length")
-            total = int(total) if total else None
+            try:
+                total = int(total) if total else None
+            except (TypeError, ValueError):
+                total = None
+            if max_bytes is not None and total is not None \
+                    and total > max_bytes:
+                raise ValueError(
+                    f"Download too large: {total} bytes "
+                    f"(limit {max_bytes})")
+            if expected_size is not None and total is not None \
+                    and total != expected_size:
+                raise ValueError(
+                    f"Download size mismatch: server reports "
+                    f"{total} bytes, expected {expected_size}")
             with os.fdopen(fd, "wb") as out:
                 fd = None  # owned by the file object now
                 while True:
                     chunk = resp.read(256 * 1024)
                     if not chunk:
                         break
-                    out.write(chunk)
                     downloaded += len(chunk)
+                    if max_bytes is not None \
+                            and downloaded > max_bytes:
+                        raise ValueError(
+                            f"Download too large: over "
+                            f"{max_bytes} bytes")
+                    if hasher is not None:
+                        hasher.update(chunk)
+                    out.write(chunk)
                     if progress_cb is not None:
                         progress_cb(downloaded, total)
+        if downloaded == 0:
+            raise ValueError("Downloaded file is empty.")
+        if expected_size is not None and downloaded != expected_size:
+            raise ValueError(
+                f"Download size mismatch: got {downloaded} bytes, "
+                f"expected {expected_size}")
+        if hasher is not None \
+                and hasher.hexdigest().lower() != expected_digest:
+            raise ValueError(
+                "Downloaded file failed its SHA-256 check; "
+                "refusing to keep it.")
         os.replace(tmp_path, dest_path)
     except Exception:
         # Close the temp file BEFORE unlinking it: on Windows an

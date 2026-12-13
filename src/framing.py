@@ -122,15 +122,72 @@ _MEDIAPIPE_MODEL_URL = (
     "blaze_face_short_range/float16/1/blaze_face_short_range.tflite")
 
 
-def _mediapipe_model_path() -> str:
-    """Local copy of the BlazeFace model, downloaded once on demand."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    path = os.path.join(here, "..", "models", "blaze_face_short_range.tflite")
-    path = os.path.normpath(path)
-    if not os.path.exists(path):
-        import urllib.request
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        urllib.request.urlretrieve(_MEDIAPIPE_MODEL_URL, path)
+# The real BlazeFace short-range model is ~230 KB; anything far
+# smaller is a truncated download or an error page, not a model.
+_MEDIAPIPE_MODEL_MIN_BYTES = 50_000
+
+
+def _is_valid_mediapipe_model(path: str) -> bool:
+    """True when *path* looks like a complete TFLite model:
+    plausible size and the TFL3 flatbuffer identifier at
+    bytes 4..8."""
+    try:
+        if os.path.getsize(path) < _MEDIAPIPE_MODEL_MIN_BYTES:
+            return False
+        with open(path, "rb") as f:
+            header = f.read(8)
+    except OSError:
+        return False
+    return len(header) == 8 and header[4:8] == b"TFL3"
+
+
+def _mediapipe_model_path(path: str | None = None) -> str:
+    """Local copy of the BlazeFace model, downloaded once on demand.
+
+    Corrupt guard (ECC audit, 2026-12-13), following the Whisper
+    download pattern: bytes land in a temp file with a timeout,
+    are validated (size + TFLite magic), and are atomically
+    renamed into place. A partial/corrupt file is therefore
+    never left at the final path — and if one is already there
+    from an older interrupted download, it is re-downloaded
+    instead of breaking face detection forever."""
+    if path is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.normpath(os.path.join(
+            here, "..", "models", "blaze_face_short_range.tflite"))
+    if _is_valid_mediapipe_model(path):
+        return path
+    import urllib.request
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(
+        prefix=".blaze-face-", dir=os.path.dirname(os.path.abspath(path)))
+    try:
+        request = urllib.request.Request(
+            _MEDIAPIPE_MODEL_URL, headers={"User-Agent": "Cut2Clip"})
+        with urllib.request.urlopen(request, timeout=60) as resp:
+            with os.fdopen(fd, "wb") as out:
+                fd = None  # owned by the file object now
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+        if not _is_valid_mediapipe_model(tmp_path):
+            raise RuntimeError(
+                "Downloaded MediaPipe model failed validation "
+                "(truncated or not a TFLite model).")
+        os.replace(tmp_path, path)
+    except BaseException:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
     return path
 
 
@@ -427,7 +484,8 @@ class Framer:
         under the clip's voice in the same pass, ducked by a
         sidechain compressor when the clip has a voice track.
         """
-        from .performance import ffmpeg_video_args, get_profile
+        from .performance import (ffmpeg_timeout, ffmpeg_video_args,
+                                  get_profile)
         if not self.centers:
             self.compute_trajectory()
         get_profile(self.performance_mode)  # validate the selected profile
@@ -467,6 +525,24 @@ class Framer:
         with _tempfile.TemporaryFile() as err_file:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                     stderr=err_file)
+            # Watchdog: a hung encode must not hang the clip job
+            # forever; the ceiling scales with clip length and is
+            # generous for slow PCs. (ECC audit, 2026-12-13.)
+            import threading as _threading
+            encode_timeout = ffmpeg_timeout(self.duration)
+            timed_out = _threading.Event()
+
+            def _kill_on_timeout():
+                timed_out.set()
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+
+            watchdog = _threading.Timer(encode_timeout,
+                                        _kill_on_timeout)
+            watchdog.daemon = True
+            watchdog.start()
             frames_written = 0
             last_pct = -1
             try:
@@ -483,14 +559,26 @@ class Framer:
                             last_pct = pct
                             progress_cb(frames_written / self.frame_count)
                 proc.stdin.close()
-                return_code = proc.wait()
+                return_code = proc.wait(timeout=encode_timeout)
             except Exception:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+                if timed_out.is_set():
+                    raise RuntimeError(
+                        f"ffmpeg encode timed out after "
+                        f"{encode_timeout:.0f}s")
                 raise
             finally:
+                watchdog.cancel()
                 cap.release()
+            if timed_out.is_set():
+                err_file.seek(0)
+                error = err_file.read().decode(
+                    "utf-8", errors="replace")[-1200:]
+                raise RuntimeError(
+                    f"ffmpeg encode timed out after "
+                    f"{encode_timeout:.0f}s: {error}")
             if return_code != 0:
                 err_file.seek(0)
                 error = err_file.read().decode("utf-8", errors="replace")[-1200:]

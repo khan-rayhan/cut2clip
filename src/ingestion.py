@@ -13,6 +13,8 @@ import os
 
 import yt_dlp
 
+from .performance import ffmpeg_timeout, run_ffmpeg
+
 
 class IngestionError(Exception):
     """Raised when a URL cannot be probed (bad link, private, removed)."""
@@ -221,7 +223,13 @@ def extract_section_local(path: str, start: float, end: float,
            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
            "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
            out_path]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(duration),
+                              label="ffmpeg section cut")
+    except RuntimeError as exc:
+        raise IngestionError(
+            f"Could not cut {start:.0f}-{end:.0f}s of {path!r}: "
+            f"{exc}") from exc
     if result.returncode != 0:
         raise IngestionError(
             f"Could not cut {start:.0f}-{end:.0f}s of {path!r}: "
@@ -313,9 +321,9 @@ def _media_duration(path: str) -> float | None:
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
              "-of", "csv=p=0", path],
-            capture_output=True, text=True).stdout.strip()
+            capture_output=True, text=True, timeout=30).stdout.strip()
         return float(out) if out else None
-    except (OSError, ValueError):
+    except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
 
 

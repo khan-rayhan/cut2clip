@@ -872,7 +872,7 @@ def test_app_download_worker_failure_leaves_no_partial_file(app, tmp_path):
 
     dest = tmp_path / "Cut2Clip-Setup-1.0.6.exe"
     failures = []
-    worker = AppDownloadWorker("https://example.invalid/setup.exe",
+    worker = AppDownloadWorker("https://github.com/setup.exe",
                                str(dest))
     worker.failed.connect(failures.append)
     with mock.patch("src.updates.urllib.request.urlopen",
@@ -892,7 +892,7 @@ def test_app_download_worker_empty_file_is_removed(app, tmp_path):
 
     dest = tmp_path / "Cut2Clip-Setup-1.0.6.exe"
     failures = []
-    worker = AppDownloadWorker("https://example.invalid/setup.exe",
+    worker = AppDownloadWorker("https://github.com/setup.exe",
                                str(dest))
     worker.failed.connect(failures.append)
     with mock.patch("src.updates.urllib.request.urlopen",

@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         # destroyed while running, the same crash in a new
         # place. A queued finished signal for the (finished)
         # worker is dropped safely when the window is destroyed.
-        window._wait_for_device_worker()
+        window._wait_for_workers()
         print("Smoke test OK: main window built.")
         return 0
     window.show()

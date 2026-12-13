@@ -16,11 +16,13 @@ import json
 import math
 import re
 import subprocess
+import threading
 import urllib.request
 
 import numpy as np
 
 from .ingestion import HeatPoint
+from .performance import ffmpeg_timeout
 
 CLIP_LEN = 40.0
 SAMPLE_RATE = 16000
@@ -186,7 +188,8 @@ def comment_density_points(comment_texts: list[str], duration: float,
 
 
 def audio_energy_series(audio_path: str, window_s: float = 1.0,
-                        headers: dict | None = None
+                        headers: dict | None = None,
+                        timeout_s: float | None = None
                         ) -> tuple[list[float], list[float]]:
     """RMS energy per window, streamed through an ffmpeg pipe.
 
@@ -208,6 +211,23 @@ def audio_energy_series(audio_path: str, window_s: float = 1.0,
     buf = bytearray()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL)
+    # Watchdog: a hung ffmpeg (stalled network stream, corrupt
+    # input) must not block this read forever. The ceiling is
+    # generous — hours for a long video — it only fires on a
+    # genuine hang. (ECC audit, 2026-12-13.)
+    timeout = timeout_s if timeout_s is not None else ffmpeg_timeout()
+    timed_out = threading.Event()
+
+    def _kill_on_timeout():
+        timed_out.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    watchdog = threading.Timer(timeout, _kill_on_timeout)
+    watchdog.daemon = True
+    watchdog.start()
     try:
         while True:
             chunk = proc.stdout.read(1 << 16)
@@ -221,9 +241,13 @@ def audio_energy_series(audio_path: str, window_s: float = 1.0,
                 rms.extend(np.sqrt(np.mean(block ** 2, axis=1)).tolist())
                 del buf[: n * win_bytes]
     finally:
+        watchdog.cancel()
         proc.stdout.close()
         proc.kill()
         proc.wait()
+    if timed_out.is_set():
+        raise RuntimeError(
+            f"ffmpeg audio decode timed out after {timeout:.0f}s")
     times = [(i + 0.5) * window_s for i in range(len(rms))]
     return times, rms
 
@@ -233,7 +257,10 @@ def audio_windows(audio_path: str, duration: float,
                   clip_len: float = CLIP_LEN,
                   headers: dict | None = None) -> list[ClipWindow]:
     """Windows from audio energy peaks alone."""
-    times, rms = audio_energy_series(audio_path, headers=headers)
+    times, rms = audio_energy_series(
+        audio_path, headers=headers,
+        timeout_s=ffmpeg_timeout(duration, multiplier=10.0,
+                                 floor=1800.0))
     if not times:
         return []
     peak = max(rms)

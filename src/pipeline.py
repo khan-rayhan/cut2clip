@@ -11,7 +11,7 @@ import time
 from . import captions, framing, ingestion
 from .effects import video_filter as _effects_filter
 from .framing import aspect_size
-from .performance import get_profile
+from .performance import ffmpeg_timeout, get_profile, run_ffmpeg
 
 
 def _mix_music_only(input_path: str, music_path: str, music_volume: float,
@@ -29,7 +29,8 @@ def _mix_music_only(input_path: str, music_path: str, music_volume: float,
            "-map", "0:v:0", "-map", "[aout]",
            "-c:v", "copy", "-c:a", "aac", "-shortest",
            "-movflags", "+faststart", output_path]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),
+                          label="ffmpeg music mix")
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg music mix failed: {result.stderr[-300:]}")
     return output_path

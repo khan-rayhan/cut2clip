@@ -104,6 +104,43 @@ def _working_hardware_encoder() -> list[str] | None:
     return None
 
 
+def ffmpeg_timeout(duration_s: float | None = None, *,
+                   multiplier: float = 20.0, floor: float = 300.0,
+                   ceiling: float = 4 * 3600.0) -> float:
+    """Generous wall-clock ceiling for one ffmpeg run, in seconds.
+
+    A hung ffmpeg must not hang a clip job forever (ECC audit,
+    2026-12-13), but a slow low-end PC rendering a 40-second clip
+    can legitimately take many minutes, so the ceiling scales
+    with the media duration: at least ``floor`` seconds, about
+    ``multiplier`` times the clip length, never above
+    ``ceiling``. Unknown duration gets a two-hour ceiling."""
+    if duration_s is None or duration_s <= 0:
+        return min(ceiling, 2 * 3600.0)
+    return max(floor, min(ceiling, duration_s * multiplier))
+
+
+def run_ffmpeg(cmd: list, timeout: float, label: str = "ffmpeg"):
+    """Run ffmpeg with a timeout, returning the CompletedProcess.
+
+    The caller still checks ``returncode`` for its own error
+    message; a timeout is converted to RuntimeError carrying the
+    tail of ffmpeg's stderr so the failure is diagnosable instead
+    of a silent hang."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        stderr = exc.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        tail = stderr.strip()[-300:]
+        message = f"{label} timed out after {timeout:.0f}s"
+        if tail:
+            message += f": {tail}"
+        raise RuntimeError(message) from exc
+
+
 def ffmpeg_video_args(mode: str = "auto") -> list[str]:
     """Prefer a verified hardware H.264 encoder, otherwise use tuned x264."""
     p = get_profile(mode)

@@ -175,23 +175,22 @@ class MainWindow(QMainWindow):
         # in when detection finishes.
         self._device_worker: DeviceDetectWorker | None = None
         self._start_device_detection()
-        # Liquid Glass panels: (widget, corner radius). The paintEvent
-        # draws the blurred artwork behind each one, plus a soft shadow
-        # and a bright top edge. The flow page is one scrollable page
+        # Claymorphism panels: (widget, corner radius). The paintEvent
+        # draws a soft clay shadow behind each one; the pastel fill
+        # and thick white border come from the theme sheet. The flow page is one scrollable page
         # of numbered sections; hidden tab pages are skipped.
         self._glass = [
-            (self.info_label, 10),
-            (self.nav_list, 10),
-            (self.step1_panel, 10),
-            (self.step2_panel, 10),
-            (self.step3_panel, 10),
-            (self.step4_panel, 10),
-            (self.settings_panel, 10),
-            (self.device_panel, 10),
-            (self.settings_updates_panel, 10),
-            (self.review_panel, 10),
-            (self.live_tab, 10),
-            (self.statusBar(), 0),
+            (self.info_label, 18),
+            (self.nav_list, 26),
+            (self.step1_panel, 26),
+            (self.step2_panel, 26),
+            (self.step3_panel, 26),
+            (self.step4_panel, 26),
+            (self.settings_panel, 26),
+            (self.device_panel, 26),
+            (self.settings_updates_panel, 26),
+            (self.review_panel, 26),
+            (self.live_tab, 26),
         ]
 
     # ------------------------------------------------------------ UI
@@ -255,56 +254,45 @@ class MainWindow(QMainWindow):
         return scaled.copy(x, y, size.width(), size.height())
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        if not self._bg_pixmap.isNull():
-            if self._bg_scaled is None:
-                self._bg_scaled = self._cover_scaled(
-                    self._bg_pixmap, self.size())
-                if not self._bg_blurred.isNull():
-                    self._bg_blurred_scaled = self._cover_scaled(
-                        self._bg_blurred, self.size())
-            painter = QPainter(self)
-            painter.drawPixmap(0, 0, self._bg_scaled)
-            for widget, radius in self._glass:
-                if not widget.isVisible():
-                    continue
-                rect = QRect(
-                    widget.mapTo(self, QPoint(0, 0)), widget.size())
-                if rect.isEmpty():
-                    continue
-                path = QPainterPath()
-                path.addRoundedRect(QRectF(rect), radius, radius)
-                # Soft shadow: a few expanding rounded rects, fading out.
-                for grow, alpha in ((6, 8), (4, 12), (2, 18)):
-                    shadow = QPainterPath()
-                    shadow.addRoundedRect(
-                        QRectF(rect.adjusted(-grow, -grow, grow, grow + 2)),
-                        radius + grow, radius + grow)
-                    painter.fillPath(shadow, QColor(0, 0, 0, alpha))
-                # Blurred backdrop + a light glass tint.
-                painter.save()
-                painter.setClipPath(path)
-                if self._bg_blurred_scaled is not None:
-                    painter.drawPixmap(
-                        rect, self._bg_blurred_scaled, rect)
-                painter.fillRect(rect, QColor(255, 255, 255, 50))
-                # Specular top edge: the light catching the glass rim.
-                painter.setPen(QPen(QColor(255, 255, 255, 140), 1))
-                painter.drawLine(
-                    rect.left() + radius, rect.top() + 1,
-                    rect.right() - radius, rect.top() + 1)
-                painter.restore()
+        """Claymorphism page: warm cream background with a soft
+        offset shadow behind each pastel panel (the puffy clay
+        lift). Panel fills/borders are painted by the theme."""
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#FFF3E8"))
+        for widget, radius in self._glass:
+            if not widget.isVisible():
+                continue
+            rect = QRect(
+                widget.mapTo(self, QPoint(0, 0)), widget.size())
+            if rect.isEmpty():
+                continue
+            for grow, alpha in ((5, 14), (3, 22), (1, 30)):
+                shadow = QPainterPath()
+                shadow.addRoundedRect(
+                    QRectF(rect.adjusted(-grow + 3, -grow + 5,
+                                         grow + 3, grow + 5)),
+                    radius + grow, radius + grow)
+                painter.fillPath(shadow, QColor(150, 100, 140, alpha))
+        painter.end()
         super().paintEvent(event)
 
     def _section(self, title: str):
-        """One numbered step of the flow: a Liquid Glass panel with a
-        bold section header. Returns (panel, layout, title label)."""
+        """One numbered step of the flow: a Claymorphism pastel
+        panel with a bold section header. Panel colours rotate
+        peach -> blue -> mint -> lilac. Returns (panel, layout,
+        title label)."""
         panel = QWidget()
         panel.setObjectName("panel")
+        variants = {"1 — Source": "peach", "2 — Style": "blue",
+                    "3 — Review": "mint", "4 — Finished clips": "lilac",
+                    "Settings": "blue", "Device & GPU": "mint",
+                    "Updates": "lilac"}
+        panel.setProperty("variant", variants.get(title, "peach"))
         panel_layout = QVBoxLayout(panel)
         panel_layout.setSpacing(8)
-        panel_layout.setContentsMargins(12, 10, 12, 10)
+        panel_layout.setContentsMargins(16, 14, 16, 14)
         title_label = QLabel(title)
-        title_label.setObjectName("option")
+        title_label.setObjectName("section")
         panel_layout.addWidget(title_label)
         return panel, panel_layout, title_label
 
@@ -374,9 +362,9 @@ class MainWindow(QMainWindow):
         self._scroll.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
-        # The window paints its own background artwork and the glass
-        # panels; scrolling blits the backing store, which would drag
-        # the artwork along with the content, so repaint the whole
+        # The window paints its own clay background and panel shadows;
+        # scrolling blits the backing store, which would drag the
+        # shadows along with the content, so repaint the whole
         # window whenever the page scrolls.
         self._scroll.verticalScrollBar().valueChanged.connect(self.update)
         content = QWidget()
@@ -691,6 +679,12 @@ class MainWindow(QMainWindow):
         self.step3_panel = step4
         # Uniform item sizes: the view skips measuring every item, so
         # long lists stay smooth.
+        self.windows_empty_label = QLabel(
+            "No highlight windows yet — paste a URL or upload a "
+            "file above, then press Detect.")
+        self.windows_empty_label.setObjectName("muted")
+        self.windows_empty_label.setWordWrap(True)
+        s4.addWidget(self.windows_empty_label)
         self.windows_list = QListWidget()
         self.windows_list.setUniformItemSizes(True)
         s4.addWidget(self.windows_list)
@@ -721,6 +715,7 @@ class MainWindow(QMainWindow):
         # that one clip again with the adjusted framing.
         self.review_panel = QWidget()
         self.review_panel.setObjectName("panel")
+        self.review_panel.setProperty("variant", "white")
         review_layout = QVBoxLayout(self.review_panel)
         review_layout.setSpacing(8)
         review_layout.setContentsMargins(12, 10, 12, 10)
@@ -1007,9 +1002,17 @@ class MainWindow(QMainWindow):
         self._save_settings()
         self.preview.stop()
         self._stop_live(abort=True)
-        # Wait for the device-detection thread before the window
-        # is destroyed: see _wait_for_device_worker.
-        self._wait_for_device_worker()
+        # Wait for every background worker (device detection,
+        # silent update checks, probe/clip jobs) before the
+        # window is destroyed: destroying a running QThread
+        # aborts the process. If a job outlasts the timeout,
+        # keep the window open instead of crashing.
+        if not self._wait_for_workers():
+            self.statusBar().showMessage(
+                "Still working in the background — "
+                "close again when it finishes.")
+            event.ignore()
+            return
         super().closeEvent(event)
 
     # ------------------------------------------------------------ detect
@@ -1027,6 +1030,7 @@ class MainWindow(QMainWindow):
         self.detect_button.setEnabled(False)
         # Show skeleton UI instantly: clear old results and show placeholder state
         self.windows_list.clear()
+        self._refresh_windows_empty_state()
         self.process_button.setEnabled(False)
         self.auto_button.setEnabled(False)
         self.vod_progress.setVisible(True)
@@ -1068,6 +1072,11 @@ class MainWindow(QMainWindow):
         self._workers.append(worker)
         worker.start()
 
+    def _refresh_windows_empty_state(self) -> None:
+        label = getattr(self, "windows_empty_label", None)
+        if label is not None:
+            label.setVisible(self.windows_list.count() == 0)
+
     def _on_windows(self, windows: list) -> None:
         self._windows = windows
         self.windows_list.clear()
@@ -1078,6 +1087,7 @@ class MainWindow(QMainWindow):
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked)
             self.windows_list.addItem(item)
+        self._refresh_windows_empty_state()
         self.process_button.setEnabled(bool(windows))
         self.auto_button.setEnabled(bool(windows))
         self.statusBar().showMessage(f"{len(windows)} highlight windows found.")
@@ -1542,6 +1552,27 @@ class MainWindow(QMainWindow):
 
     # --- Device & GPU ---
 
+    def _wait_for_workers(self, timeout_ms: int = 30000) -> bool:
+        """Wait for all tracked background QThreads to finish.
+
+        Covers the silent yt-dlp/app update-check workers (the
+        residual close-while-checking abort risk in v1.0.5) as
+        well as probe/clip/download jobs. Returns False if any
+        worker is still running after the timeout."""
+        import time as _time
+        deadline = _time.monotonic() + timeout_ms / 1000.0
+        workers = list(getattr(self, "_workers", []))
+        device = getattr(self, "_device_worker", None)
+        if device is not None and device not in workers:
+            workers.append(device)
+        for worker in workers:
+            if worker is None or not worker.isRunning():
+                continue
+            remaining = int((deadline - _time.monotonic()) * 1000)
+            if remaining <= 0 or not worker.wait(remaining):
+                return False
+        return True
+
     def _wait_for_device_worker(self, timeout_ms: int = 30000) -> bool:
         """Wait for the DeviceDetectWorker to finish, if one is
         still running. Returns True when no detection is running.
@@ -1817,7 +1848,12 @@ class MainWindow(QMainWindow):
         os.makedirs(folder, exist_ok=True)
         dest = os.path.join(folder, asset_name)
         self.statusBar().showMessage(f"Downloading {asset_name}…")
-        worker = AppDownloadWorker(url, dest)
+        worker = AppDownloadWorker(
+            url, dest,
+            expected_sha256=(result.get("asset_digests") or {}).get(
+                asset_name),
+            expected_size=(result.get("asset_sizes") or {}).get(
+                asset_name))
         worker.progress.connect(self._on_app_download_progress)
         worker.finished_file.connect(self._on_app_downloaded)
         worker.failed.connect(self._on_app_download_failed)

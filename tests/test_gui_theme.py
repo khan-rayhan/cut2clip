@@ -1,4 +1,4 @@
-"""The colorful theme applies and the main window renders with it.
+"""The Claymorphism theme applies and the main window renders with it.
 
 Runs offscreen, so it works on CI runners with no display too.
 """
@@ -21,50 +21,45 @@ def _app():
 
 
 def test_theme_stylesheet_is_classic():
-    """The Liquid Glass theme uses solid colors only — no gradients —
-    with a transparent window (the artwork paints behind it) and
-    glass panels on top: transparent in the style sheet, the blur
-    and tint painted by the main window, a bright white rim."""
+    """The Claymorphism theme (final, 2026-12-13): puffy pastel
+    panels with thick white borders and 26px corners on a warm
+    cream page, solid colours only, darkened pink primary."""
     app = _app()
     apply_theme(app)
     sheet = app.styleSheet()
     assert "qlineargradient" not in sheet
-    assert "background: transparent" in sheet
-    # Glass panels carry a bright rim, not a solid fill.
-    assert "rgba(255, 255, 255, 0.7)" in sheet
+    assert "#FFF3E8" in sheet  # cream page
+    for pastel in ("#FDE3DE", "#DCEFF7", "#E2F7E2", "#EDE9FA"):
+        assert pastel in sheet
+    assert "border: 3px solid #FFFFFF" in sheet
+    assert "border-radius: 26px" in sheet
     assert "QPushButton#primary" in sheet
+    assert "#C22E63" in sheet  # darkened pink, 5.43:1 on white
     assert "QPushButton#accent" in sheet and "QPushButton#danger" in sheet
     assert "QPushButton#secondary" in sheet
-    # Input boxes are 70% transparent white with black text, including
-    # the spinbox up/down buttons and the combo drop-down arrow area.
-    assert "background: rgba(255, 255, 255, 0.30)" in sheet
-    assert "color: #111111" in sheet
+    # Visible keyboard focus ring on buttons and lists.
+    assert "QPushButton:focus" in sheet
+    assert "QListWidget:focus" in sheet
+    # White clay inputs with plum text and readable placeholder.
+    assert "placeholder-text-color: #6B5585" in sheet
+    assert "color: #4A2C6D" in sheet
     assert "QSpinBox::up-button" in sheet
     assert "QComboBox::drop-down" in sheet
-    # Every combo shows a visible down chevron, not just a white box.
     assert "QComboBox::down-arrow" in sheet
     assert "down-arrow.png" in sheet
-    # The bottom option labels and values are bold, same font and size.
     assert "QLabel#option" in sheet
+    assert "QLabel#section" in sheet
     assert "font-weight: bold" in sheet
-    # Floating labels sit on glass chips, and the settings rows live
-    # in a glass panel, so no text floats on the artwork itself.
+    assert "Fredoka" in sheet and "Nunito" in sheet
     assert "QLabel#chip" in sheet
     assert "QWidget#panel" in sheet
-    # Checkboxes are white boxes with a dark check, even on the artwork.
     assert "QListWidget::indicator" in sheet
     assert "check.png" in sheet
-    # The spinbox shows visible up/down arrows in their own box
-    # next to the number, like the combo chevron.
     assert "QSpinBox::up-arrow" in sheet
     assert "QSpinBox::down-arrow" in sheet
     assert "up-arrow.png" in sheet
-    # The hero is the logo image: transparent, borderless, no text styling.
     assert "QLabel#hero" in sheet
     assert "font-size: 36px" not in sheet
-    assert "color: #b5e7a0" not in sheet
-    # The tagline below the logo is real text at 11px, pulled up
-    # tight under the logo with a negative top margin.
     assert "QLabel#tagline" in sheet
     assert "font-size: 11px" in sheet
     assert "margin-top: -4px" in sheet
@@ -179,7 +174,7 @@ def test_main_window_builds_with_theme(tmp_path):
     assert window.tagline_label.objectName() == "tagline"
     assert window.tagline_label.text() == (
         "C R E A T E .  E D I T .  S H A R E .")
-    # The hero is the logo image, not a glass panel: plain on the artwork.
+    # The hero is the logo image, not a clay panel.
     assert all(w is not window.hero_label for w, _ in window._glass)
     # The header shows the logo (rounded corners baked in), 45px tall.
     from PySide6.QtWidgets import QLabel
