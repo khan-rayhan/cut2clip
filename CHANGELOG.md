@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- Documentation wording pass (2026-12-15): README introduction
+  rewritten in plainer language and the repository description
+  shortened, with repository topics added. No code, feature, or
+  UI changes.
 - New Claymorphism look for the whole app (chosen by Rayhan from
   eight UI previews, finalised 2026-12-13): puffy pastel panels
   — peach Source, baby-blue Style/Settings, mint Review/Device
