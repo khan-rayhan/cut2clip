@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+- Trending caption styles as visual selectable cards in the
+  Caption step -- Hormozi, MrBeast bold, Karaoke highlight,
+  Neon glow, Minimal clean, Bangla bold (Nirmala UI),
+  Outline pop, Gradient (solid per-word colour ramp, since
+  ASS has no true per-word gradient), plus TikTok and Custom.
+  Each card shows a sample thumbnail; clicking it selects the
+  ASS style (the dropdown stays in sync). The Effects step
+  gets the same visual preset cards, including new Zoom
+  punch, Shake, Flash and Blur background effects alongside
+  the existing cinematic looks.
 ### Changed
 - Make Clips is now a clean step-by-step wizard, one job per
   page instead of one long scroll: 1 Source (live /

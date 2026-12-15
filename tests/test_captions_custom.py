@@ -107,13 +107,13 @@ def test_custom_header_direct(tmp_path):
 
 
 def test_presets_unchanged(tmp_path):
-    """The four presets generate exactly what they did before."""
+    """Presets use Arial, except Bangla bold's Bangla-capable font."""
     for style in CAPTION_STYLES:
         out = tmp_path / f"{style}.ass"
         words_to_ass(WORDS, str(out), style=style)
         header = [line for line in out.read_text(encoding="utf-8")
                   .splitlines() if line.startswith("Style:")][0]
-        assert "Arial," in header
+        assert ("Nirmala UI," if style == "bangla" else "Arial,") in header
         assert "\\blur" not in out.read_text(encoding="utf-8")
 
 

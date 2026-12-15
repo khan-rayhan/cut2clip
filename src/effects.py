@@ -13,7 +13,8 @@ of the frame and screening it back over the original
 from __future__ import annotations
 
 # Single-effect names the UI offers.
-EFFECTS = ("vignette", "grade", "grain", "letterbox", "glow")
+EFFECTS = ("vignette", "grade", "grain", "letterbox", "glow",
+           "zoom_punch", "shake", "flash", "blur_bg")
 
 # Preset name -> the effects it turns on. "cinematic" is the
 # everything-on look; "none" is the default (no filters at all).
@@ -25,6 +26,10 @@ EFFECT_PRESETS: dict[str, list[str]] = {
     "letterbox": ["letterbox"],
     "cinematic": ["grade", "vignette", "grain"],
     "glow": ["glow"],
+    "zoom_punch": ["zoom_punch"],
+    "shake": ["shake"],
+    "flash": ["flash"],
+    "blur_bg": ["blur_bg"],
 }
 
 
@@ -48,6 +53,22 @@ def _filter_for(effect: str, out_w: int, out_h: int) -> str:
     if effect == "glow":
         return ("split=2[a][b],[a]boxblur=6:1[blur],"
                 "[b][blur]blend=all_mode=screen:all_opacity=0.35")
+    if effect == "zoom_punch":
+        # Punch-in every 2 s, easing back out; crop then scale back
+        # to the exact output size so dimensions never change.
+        return (r"scale=w='iw*(1+0.10*exp(-4*mod(t\,2)))':"
+                r"h='ih*(1+0.10*exp(-4*mod(t\,2)))':eval=frame,"
+                f"crop={out_w}:{out_h}")
+    if effect == "shake":
+        return (r"crop=w=iw-24:h=ih-24:"
+                r"x='12+10*sin(t*40)':y='12+10*cos(t*37)',"
+                f"scale={out_w}:{out_h}")
+    if effect == "flash":
+        return r"eq=brightness='0.35*exp(-6*mod(t\,2))':eval=frame"
+    if effect == "blur_bg":
+        return ("split=2[a][b],[a]boxblur=24:2[bg],"
+                "[b]scale=trunc(iw*0.88/2)*2:trunc(ih*0.88/2)*2[fg],"
+                "[bg][fg]overlay=(W-w)/2:(H-h)/2")
     raise ValueError(f"Unknown effect {effect!r}; choose one of "
                      f"{', '.join(EFFECTS)}")
 

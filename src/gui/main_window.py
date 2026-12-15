@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QColorDialog, QComboBox, QFileDialog, QFontComboBox, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QScrollArea, QSlider, QSpinBox, QDoubleSpinBox, QStackedWidget,
+    QGridLayout, QScrollArea, QSlider, QSpinBox, QDoubleSpinBox, QStackedWidget,
     QVBoxLayout, QWidget)
 
 from .. import (__version__, audio_separation, captions, device_info,
@@ -47,9 +47,12 @@ _COMBO_OPTIONS = {
     "model": [("Tiny", "tiny"), ("Base", "base"), ("Small", "small")],
     "performance": [("Auto", "auto"), ("Lite", "lite"),
                     ("Balanced", "balanced"), ("Fast", "fast")],
-    "captions": [("Hormozi", "hormozi"), ("TikTok", "tiktok"),
-                 ("Karaoke", "karaoke"), ("Neon", "neon"),
-                 ("Custom", "custom")],
+    "captions": [("Hormozi", "hormozi"), ("MrBeast bold", "mrbeast"),
+                 ("TikTok", "tiktok"), ("Karaoke highlight", "karaoke"),
+                 ("Neon glow", "neon"), ("Minimal clean", "minimal"),
+                 ("Bangla bold", "bangla"),
+                 ("Outline pop", "outline_pop"),
+                 ("Gradient", "gradient"), ("Custom", "custom")],
     "device": [("Auto", "auto"), ("CPU", "cpu"), ("CUDA", "cuda")],
     # v2: output shape, caption language (None = auto-detect) and
     # the cinematic-effect preset (see effects.EFFECT_PRESETS).
@@ -59,11 +62,103 @@ _COMBO_OPTIONS = {
                  ("Hindi", "hi"), ("Spanish", "es"), ("French", "fr"),
                  ("German", "de"), ("Portuguese", "pt"), ("Arabic", "ar"),
                  ("Japanese", "ja")],
-    "effects": [("None", "none"), ("Vignette", "vignette"),
-                ("Warm grade", "grade"), ("Film grain", "grain"),
-                ("Letterbox", "letterbox"), ("Cinematic", "cinematic"),
-                ("Glow", "glow")],
+    "effects": [("None", "none"), ("Zoom punch", "zoom_punch"),
+                ("Shake", "shake"), ("Flash", "flash"),
+                ("Blur background", "blur_bg"),
+                ("Vignette", "vignette"), ("Warm grade", "grade"),
+                ("Film grain", "grain"), ("Letterbox", "letterbox"),
+                ("Cinematic", "cinematic"), ("Glow", "glow")],
 }
+
+# Visual preset cards: (label, value, sample HTML, thumbnail bg).
+# The sample is what the style looks like, so picking is by eye.
+_CAPTION_CARDS = [
+    ("Hormozi", "hormozi",
+     'THIS IS <font color="#FFFF00">HUGE</font>', "#241430"),
+    ("MrBeast bold", "mrbeast",
+     'THIS IS <font color="#00FF66">HUGE!</font>', "#101820"),
+    ("Karaoke highlight", "karaoke",
+     '<font color="#999999">THIS IS</font> HUGE', "#1C1C28"),
+    ("Neon glow", "neon",
+     'THIS IS <font color="#FF00FF">HUGE</font>', "#081A2A"),
+    ("Minimal clean", "minimal", "This is huge", "#2A2A2A"),
+    ("Bangla bold", "bangla",
+     'এটা <font color="#FFFF00">দারুণ</font>', "#241430"),
+    ("Outline pop", "outline_pop",
+     'THIS IS <font color="#FF4DB8">HUGE</font>', "#FFF3E8"),
+    ("Gradient", "gradient",
+     '<font color="#FF4DB8">THIS</font> '
+     '<font color="#FF8B3D">IS</font> '
+     '<font color="#FFFF00">HUGE</font>', "#241430"),
+    ("TikTok", "tiktok",
+     '<font color="#FF5CA8">THIS</font> '
+     '<font color="#FFD60A">IS</font> '
+     '<font color="#00E5FF">HUGE</font>', "#101820"),
+    ("Custom", "custom", "Your style", "#3A2A4A"),
+]
+_EFFECT_CARDS = [
+    ("None", "none", "—", "#EDE7F2"),
+    ("Zoom punch", "zoom_punch", "ZOOM!", "#FFD9E8"),
+    ("Shake", "shake", "SHAKE", "#FFE3C2"),
+    ("Flash", "flash", "FLASH", "#FFF3B0"),
+    ("Blur background", "blur_bg", "BLUR BG", "#D9E8FF"),
+    ("Cinematic", "cinematic", "CINEMA", "#D8CFF2"),
+    ("Glow", "glow", "GLOW", "#FFE0F2"),
+    ("Vignette", "vignette", "VIGNETTE", "#E2D9F2"),
+    ("Warm grade", "grade", "WARM", "#FFE0CC"),
+    ("Film grain", "grain", "GRAIN", "#E8E0D8"),
+    ("Letterbox", "letterbox", "▬ ▬", "#D9D9E3"),
+]
+
+
+def _preset_cards(cards, on_pick, columns=5):
+    """Grid of checkable visual preset cards. Clicking a card calls
+    on_pick(value); returns (widget, {value: button})."""
+    widget = QWidget()
+    grid = QGridLayout(widget)
+    grid.setContentsMargins(0, 4, 0, 4)
+    grid.setSpacing(8)
+    buttons = {}
+    for i, (label, value, sample, bg) in enumerate(cards):
+        btn = QPushButton()
+        btn.setCheckable(True)
+        btn.setMinimumHeight(86)
+        btn.setAccessibleName(label)
+        btn.setToolTip(label)
+        btn.setStyleSheet(
+            "QPushButton { background: white; border: 2px solid #E8D8E8;"
+            " border-radius: 14px; padding: 4px; }"
+            "QPushButton:checked { background: #FFE3EE;"
+            " border: 3px solid #C22E63; }"
+            "QPushButton:hover { border-color: #C22E63; }")
+        lay = QVBoxLayout(btn)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(4)
+        thumb = QLabel(sample)
+        thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        thumb.setWordWrap(True)
+        thumb.setMinimumHeight(42)
+        thumb.setStyleSheet(
+            f"background: {bg}; color: {_contrasting_text(bg)};"
+            " border-radius: 9px;"
+            " font-size: 15px; font-weight: 800; padding: 4px;")
+        thumb.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        name = QLabel(label)
+        name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        name.setWordWrap(True)
+        name.setStyleSheet("color: #4A2C6D; font-weight: 700;")
+        name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        lay.addWidget(thumb)
+        lay.addWidget(name)
+        btn.clicked.connect(lambda _c=False, v=value: on_pick(v))
+        grid.addWidget(btn, i // columns, i % columns)
+        buttons[value] = btn
+    return widget, buttons
+
+
+def _sync_cards(buttons, value) -> None:
+    for v, btn in buttons.items():
+        btn.setChecked(v == value)
 
 
 def _contrasting_text(hex_colour: str) -> str:
@@ -605,6 +700,12 @@ class MainWindow(QMainWindow):
         captions_row.addStretch()
         s3.addLayout(captions_row)
         self._captions_row = captions_row
+        (self.caption_cards_widget,
+         self.caption_card_buttons) = _preset_cards(
+            _CAPTION_CARDS,
+            lambda v: (self._set_combo(self.caption_combo, v),
+                       _sync_cards(self.caption_card_buttons, v)))
+        s3.addWidget(self.caption_cards_widget)
         # Custom caption controls: only visible when "Custom" is
         # picked. Font, size, text/highlight/outline colours,
         # outline width and glow (ASS blur) — all of it flows into
@@ -701,6 +802,16 @@ class MainWindow(QMainWindow):
         effects_row.addStretch()
         s3.addLayout(effects_row)
         self._effects_row = effects_row
+        (self.effects_cards_widget,
+         self.effects_card_buttons) = _preset_cards(
+            _EFFECT_CARDS,
+            lambda v: (self._set_combo(self.effects_combo, v),
+                       _sync_cards(self.effects_card_buttons, v)),
+            columns=6)
+        s3.addWidget(self.effects_cards_widget)
+        self.effects_combo.currentIndexChanged.connect(
+            lambda _i: _sync_cards(self.effects_card_buttons,
+                                   self.effects_combo.currentData()))
         # Music row: an optional track mixed under the voice.
         music_row = QHBoxLayout()
         music_row.setSpacing(8)
@@ -1063,6 +1174,8 @@ class MainWindow(QMainWindow):
                     self._music_row):
             self._style_layout.removeItem(row)
         self._style_layout.removeWidget(self.caption_custom_panel)
+        self._style_layout.removeWidget(self.caption_cards_widget)
+        self._style_layout.removeWidget(self.effects_cards_widget)
         # Split Review -> Detect widgets / Frame panel / Export row.
         for widget in (self.windows_empty_label, self.windows_list,
                        self.vod_progress):
@@ -1080,9 +1193,11 @@ class MainWindow(QMainWindow):
         fl.addWidget(self.review_panel)
         caption_panel, cl, ct = self._section("4 — Caption")
         cl.addLayout(self._captions_row)
+        cl.addWidget(self.caption_cards_widget)
         cl.addWidget(self.caption_custom_panel)
         effects_panel, el, et = self._section("5 — Effects")
         el.addLayout(self._effects_row)
+        el.addWidget(self.effects_cards_widget)
         el.addLayout(self._music_row)
         el.addLayout(self._extras_row)
         export_panel, xl, xt = self._section("6 — Export")
@@ -1319,6 +1434,8 @@ class MainWindow(QMainWindow):
         self._set_colour_button(self.custom_outline_button,
                                 self._custom_outline)
         self._on_caption_style_changed()
+        _sync_cards(self.effects_card_buttons,
+                    self.effects_combo.currentData())
 
     def _save_settings(self) -> None:
         self.settings.setValue("output_folder", self.out_edit.text())
@@ -1735,6 +1852,9 @@ class MainWindow(QMainWindow):
         """Show the custom controls only for the Custom style."""
         self.caption_custom_panel.setVisible(
             self.caption_combo.currentData() == "custom")
+        if hasattr(self, "caption_card_buttons"):
+            _sync_cards(self.caption_card_buttons,
+                        self.caption_combo.currentData())
 
     def _set_colour_button(self, button, hex_colour: str) -> None:
         """Paint a colour swatch on a button: its background is the

@@ -11,6 +11,13 @@ Styles (``words_to_ass(..., style=...)``; Hormozi is the default):
   the words not yet sung are dimmed grey.
 - ``neon`` — bold white words with a thick cyan outline glow, the
   current word in magenta.
+- ``mrbeast`` — extra-large bold white, current word green and popped.
+- ``minimal`` — smaller clean white, thin outline, no pop.
+- ``bangla`` — bold Bangla-capable font (Nirmala UI on Windows),
+  current word yellow.
+- ``outline_pop`` — pink current word, thick white outline, popped.
+- ``gradient`` — solid-colour fallback: each word wears the next
+  colour of a pink-to-yellow ramp (ASS has no per-word gradient).
 - ``custom`` — the user's own values (font, size, colours, outline,
   glow) via ``words_to_ass(..., style="custom", custom_style=...)``;
   the current word wears the highlight colour, like Hormozi.
@@ -34,7 +41,8 @@ from dataclasses import dataclass
 from .performance import ffmpeg_timeout, run_ffmpeg
 
 # ASS colours are &HBBGGRR&.
-CAPTION_STYLES = ("hormozi", "tiktok", "karaoke", "neon")
+CAPTION_STYLES = ("hormozi", "mrbeast", "tiktok", "karaoke", "neon",
+                  "minimal", "bangla", "outline_pop", "gradient")
 
 # A true per-word colour gradient is not native ASS: a word can
 # only wear one colour (plus a blur/outline). Layered clips could
@@ -342,10 +350,19 @@ _NEON_OUTLINE = "&H00FFFF00&"     # cyan outline glow
 # outline colour, outline width, shadow.
 _STYLE_DEFS = {
     "hormozi": (64, "&H00FFFFFF&", "&H0000FFFF&", "&H00000000&", 4, 0),
+    "mrbeast": (76, "&H00FFFFFF&", "&H0066FF00&", "&H00000000&", 7, 2),
     "tiktok": (68, "&H00FFFFFF&", "&H0000FFFF&", "&H00000000&", 5, 0),
     "karaoke": (64, "&H00999999&", "&H00FFFFFF&", "&H00000000&", 6, 2),
     "neon": (66, "&H00FFFFFF&", "&H00FF00FF&", "&H00FFFF00&", 8, 2),
+    "minimal": (52, "&H00FFFFFF&", "&H00FFFFFF&", "&H00000000&", 2, 1),
+    "bangla": (62, "&H00FFFFFF&", "&H0000FFFF&", "&H00000000&", 5, 1),
+    "outline_pop": (68, "&H00FFFFFF&", "&H00B84DFF&", "&H00FFFFFF&", 9, 2),
+    "gradient": (66, "&H00FFFFFF&", "&H0000FFFF&", "&H00000000&", 5, 1),
 }
+_STYLE_FONTS = {"bangla": "Nirmala UI"}
+# Gradient solid fallback ramp (pink -> orange -> yellow), ASS BGR.
+_GRADIENT_RAMP = ("&H00B84DFF&", "&H003D8BFF&", "&H0000C2FF&",
+                  "&H0000FFFF&")
 
 _ASS_HEADER_TEMPLATE = """[Script Info]
 ScriptType: v4.00+
@@ -381,7 +398,7 @@ def _ass_header(style: str,
         outline, border, shadow = (hex_to_ass(custom.outline),
                                    custom.outline_width, custom.shadow)
     else:
-        fontname = "Arial"
+        fontname = _STYLE_FONTS.get(style, "Arial")
         fontsize, primary, secondary, outline, border, shadow = \
             _STYLE_DEFS[style]
     margin_v = max(40, int(round(260 * play_res[1] / 1920)))
@@ -465,7 +482,35 @@ def _line_text(group: list[tuple[float, float, str]], current: int,
             else:
                 parts.append(word)
         return " ".join(parts)
-    # hormozi: the current word is yellow, the rest of its line white.
+    if style == "mrbeast":
+        parts = []
+        for j, (_s, _e, word) in enumerate(group):
+            if j == current:
+                parts.append("{\\fs88\\c&H0066FF00&}%s{\\c&HFFFFFF&\\fs76}" % word)
+            else:
+                parts.append(word)
+        return " ".join(parts)
+    if style == "minimal":
+        return " ".join(word for _s, _e, word in group)
+    if style == "outline_pop":
+        parts = []
+        for j, (_s, _e, word) in enumerate(group):
+            if j == current:
+                parts.append("{\\fs80\\c&H00B84DFF&}%s{\\c&HFFFFFF&\\fs68}" % word)
+            else:
+                parts.append(word)
+        return " ".join(parts)
+    if style == "gradient":
+        parts = []
+        for j, (_s, _e, word) in enumerate(group):
+            colour = _GRADIENT_RAMP[(start_index + j) % len(_GRADIENT_RAMP)]
+            if j == current:
+                parts.append("{\\fs78\\c%s}%s{\\c&HFFFFFF&\\fs66}" % (colour, word))
+            else:
+                parts.append("{\\c%s}%s{\\c&HFFFFFF&}" % (colour, word))
+        return " ".join(parts)
+    # hormozi / bangla: current word yellow, rest white.
+
     parts = []
     for j, (_s, _e, word) in enumerate(group):
         if j == current:
