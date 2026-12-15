@@ -5,7 +5,7 @@ numpy>=1.26,<3
 streamlink>=8.0,<9
 chat-downloader>=0.2.0,<0.3
 faster-whisper>=1.0,<2
-av>=11,<14  # faster-whisper 1.2.1 calls av.open(metadata_errors=...), removed in av 14+
+av>=11,<18  # faster-whisper 1.2.1 calls av.open(metadata_errors=...), removed in av 14+
 mediapipe>=1.2,<2
 opencv-python-headless>=4.8,<6
 onnxruntime>=1.17,<2
