@@ -17,12 +17,15 @@ pyside6-qss guidance, ideas only).
 from __future__ import annotations
 
 import json
+import math
 import sys
+import time as _time
 from dataclasses import asdict, dataclass
 from typing import List
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient,
+from PySide6.QtGui import (QColor, QFont, QGuiApplication, QImage,
+                           QLinearGradient,
                            QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QGridLayout,
                                QHBoxLayout, QLabel, QListWidget,
@@ -389,6 +392,10 @@ class TimelineWidget(QWidget):
         self._selected_index: int | None = None
         self._dragging = False
         self._syncing = False
+        self._undo_stack: list = []
+        self._redo_stack: list = []
+        self._copied: KeyframePoint | None = None
+        self._last_detail_push = 0.0
         # Values a Ctrl+click / Add is created with; the main
         # window keeps X/Zoom at the Shift/Zoom slider values.
         self.default_offset = 0.0
@@ -398,7 +405,7 @@ class TimelineWidget(QWidget):
         self.default_hold = 0.0
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Keyframe editor")
-        self.setMinimumSize(780, 572)
+        self.setMinimumSize(780, 648)
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 2)
@@ -418,6 +425,10 @@ class TimelineWidget(QWidget):
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        self.summary_label = QLabel("")
+        self.summary_label.setObjectName("muted")
+        self.summary_label.setAccessibleName("Keyframe summary")
+        layout.addWidget(self.summary_label)
         self._canvas = _TimelineCanvas(self)
         self._canvas.pressed.connect(self._on_pressed)
         self._canvas.dragged.connect(self._on_dragged)
@@ -547,6 +558,58 @@ class TimelineWidget(QWidget):
         buttons.addWidget(self.apply_button)
         layout.addLayout(buttons)
 
+        # Edit tools: undo/redo, copy/paste, snap, nudge.
+        tools = QHBoxLayout()
+        tools.setSpacing(6)
+        self.undo_button = self._tool_button(
+            "Undo", "Undo last keyframe edit (Ctrl+Z)", self.undo)
+        self.redo_button = self._tool_button(
+            "Redo", "Redo keyframe edit (Ctrl+Y)", self.redo)
+        self.copy_button = self._tool_button(
+            "Copy", "Copy selected keyframe (Ctrl+C)",
+            self.copy_selected)
+        self.paste_button = self._tool_button(
+            "Paste", "Paste keyframe at the playhead (Ctrl+V)",
+            self.paste_keyframe)
+        self.snap_button = self._tool_button(
+            "Snap to playhead",
+            "Move selected keyframe to the preview playhead time",
+            self.snap_selected_to_playhead)
+        self.nudge_back_button = self._tool_button(
+            "\u25c0 0.1s", "Nudge selected keyframe 0.1s earlier",
+            lambda: self.nudge_selected(-0.1))
+        self.nudge_forward_button = self._tool_button(
+            "0.1s \u25b6", "Nudge selected keyframe 0.1s later",
+            lambda: self.nudge_selected(0.1))
+        for button in (self.undo_button, self.redo_button,
+                       self.copy_button, self.paste_button,
+                       self.snap_button, self.nudge_back_button,
+                       self.nudge_forward_button):
+            tools.addWidget(button)
+        tools.addStretch()
+        layout.addLayout(tools)
+
+        # One-click preset moves at the playhead (3s move).
+        presets = QHBoxLayout()
+        presets.setSpacing(6)
+        preset_label = QLabel("Preset move:")
+        preset_label.setObjectName("muted")
+        presets.addWidget(preset_label)
+        self.preset_buttons = {}
+        for name, text in (("zoom-in", "Zoom in"),
+                           ("zoom-out", "Zoom out"),
+                           ("pan-left", "Pan left"),
+                           ("pan-right", "Pan right"),
+                           ("pan-up", "Pan up"),
+                           ("pan-down", "Pan down")):
+            button = self._tool_button(
+                text, f"Add a {text.lower()} preset move at the playhead",
+                lambda _checked=False, n=name: self.apply_preset(n))
+            self.preset_buttons[name] = button
+            presets.addWidget(button)
+        presets.addStretch()
+        layout.addLayout(presets)
+
         # Live preview beside the editor: clean Source/Output
         # panel with one tidy transport row under it --
         # Play, scrubber, current / total time.
@@ -631,6 +694,12 @@ class TimelineWidget(QWidget):
         button.clicked.connect(slot)
         return button
 
+    def _tool_button(self, text, accessible, slot):
+        button = self._button(text, accessible, slot)
+        button.setMinimumWidth(0)
+        button.setMinimumHeight(32)
+        return button
+
     # ------------------------------------------------------------ state
 
     @property
@@ -655,6 +724,16 @@ class TimelineWidget(QWidget):
                 for k in self._keyframes]
 
     def set_keyframes(self, kfs: List[KeyframePoint]) -> None:
+        incoming = sorted((k.as_tuple() for k in kfs),
+                          key=lambda t: t[0])
+        current = sorted((k.as_tuple() for k in self._keyframes),
+                         key=lambda t: t[0])
+        if incoming != current:
+            # A genuinely different set (e.g. another clip):
+            # old undo history no longer applies. The main
+            # window syncing our own edit back keeps history.
+            self._undo_stack.clear()
+            self._redo_stack.clear()
         selected_time = None
         if self._selected_index is not None and \
                 self._selected_index < len(self._keyframes):
@@ -705,7 +784,12 @@ class TimelineWidget(QWidget):
             self._canvas.update()
             self.keyframe_list.clear()
             for i, kf in enumerate(self._keyframes):
-                self.keyframe_list.addItem(kf.describe(i))
+                row = kf.describe(i)
+                speed = self.segment_speed(i)
+                if speed is not None:
+                    row += f"  Speed {speed:.0%}/s"
+                self.keyframe_list.addItem(row)
+            self.summary_label.setText(self.summary_text())
             if self._selected_index is not None:
                 self.keyframe_list.setCurrentRow(self._selected_index)
                 kf = self._keyframes[self._selected_index]
@@ -720,6 +804,13 @@ class TimelineWidget(QWidget):
             self.duplicate_button.setEnabled(has_selection)
             self.delete_button.setEnabled(has_selection)
             self.reset_button.setEnabled(bool(self._keyframes))
+            self.copy_button.setEnabled(has_selection)
+            self.snap_button.setEnabled(has_selection)
+            self.nudge_back_button.setEnabled(has_selection)
+            self.nudge_forward_button.setEnabled(has_selection)
+            self.paste_button.setEnabled(self._copied is not None)
+            self.undo_button.setEnabled(bool(self._undo_stack))
+            self.redo_button.setEnabled(bool(self._redo_stack))
         finally:
             self._syncing = False
         self._refresh_preview()
@@ -773,6 +864,7 @@ class TimelineWidget(QWidget):
     # ------------------------------------------------------------ edits
 
     def add_keyframe(self, point: KeyframePoint) -> None:
+        self._push_history()
         point = KeyframePoint(self._clamp_time(point.time),
                               point.offset, point.zoom, y=point.y,
                               easing=point.easing, hold=point.hold)
@@ -794,6 +886,7 @@ class TimelineWidget(QWidget):
     def remove_keyframe(self, time: float) -> None:
         for i, kf in enumerate(self._keyframes):
             if abs(kf.time - time) < 0.5:
+                self._push_history()
                 removed = self._keyframes.pop(i)
                 self._selected_index = None
                 self._refresh()
@@ -830,6 +923,7 @@ class TimelineWidget(QWidget):
     def clear_all(self) -> None:
         if not self._keyframes:
             return
+        self._push_history()
         self._keyframes = []
         self._selected_index = None
         self._refresh()
@@ -839,6 +933,11 @@ class TimelineWidget(QWidget):
     def _on_detail_edited(self, _value=None) -> None:
         if self._syncing or self._selected_index is None:
             return
+        # Coalesce a burst of spin/combo changes into one undo.
+        now = _time.monotonic()
+        if now - self._last_detail_push > 0.8:
+            self._push_history()
+            self._last_detail_push = now
         point = self._detail_point()
         self._keyframes[self._selected_index] = point
         self._keyframes.sort(key=lambda k: k.time)
@@ -851,6 +950,173 @@ class TimelineWidget(QWidget):
         if self._syncing or row < 0:
             return
         self.select_keyframe(row)
+
+    # ------------------------------------------------------------ details
+
+    def summary_text(self) -> str:
+        """One-line stats: count, span, zoom and X ranges."""
+        if not self._keyframes:
+            return "No keyframes yet."
+        kfs = self._keyframes
+        noun = "keyframe" if len(kfs) == 1 else "keyframes"
+        zooms = [k.zoom for k in kfs]
+        xs = [k.offset for k in kfs]
+        return (f"{len(kfs)} {noun} \u00b7 "
+                f"{kfs[0].time:.1f}\u2013{kfs[-1].time:.1f}s \u00b7 "
+                f"Zoom {min(zooms):.0%}\u2013{max(zooms):.0%} \u00b7 "
+                f"X {min(xs):+.0%} to {max(xs):+.0%}")
+
+    def segment_speed(self, index: int) -> float | None:
+        """Framing speed of the move into keyframe ``index``.
+
+        Combined X/Y/zoom change per moving second (the source
+        keyframe's hold does not count); None for the first.
+        """
+        if index <= 0 or index >= len(self._keyframes):
+            return None
+        src, dst = self._keyframes[index - 1], self._keyframes[index]
+        move = max(0.1, dst.time - src.time - src.hold)
+        distance = math.sqrt((dst.offset - src.offset) ** 2
+                             + (dst.y - src.y) ** 2
+                             + (dst.zoom - src.zoom) ** 2)
+        return distance / move
+
+    # ------------------------------------------------------------ history
+
+    def _snapshot(self):
+        return ([k.to_dict() for k in self._keyframes],
+                self._selected_index)
+
+    def _push_history(self) -> None:
+        self._undo_stack.append(self._snapshot())
+        if len(self._undo_stack) > 100:
+            self._undo_stack.pop(0)
+        self._redo_stack.clear()
+
+    def _restore(self, snapshot) -> None:
+        rows, selected = snapshot
+        self._keyframes = [KeyframePoint.from_dict(r) for r in rows]
+        self._selected_index = selected if (
+            selected is not None
+            and selected < len(self._keyframes)) else None
+        self._refresh()
+        self._emit_all()
+
+    def undo(self) -> bool:
+        if not self._undo_stack:
+            return False
+        self._redo_stack.append(self._snapshot())
+        self._restore(self._undo_stack.pop())
+        return True
+
+    def redo(self) -> bool:
+        if not self._redo_stack:
+            return False
+        self._undo_stack.append(self._snapshot())
+        self._restore(self._redo_stack.pop())
+        return True
+
+    # ------------------------------------------------------------ clipboard
+
+    def copy_selected(self) -> bool:
+        if self._selected_index is None or not (
+                0 <= self._selected_index < len(self._keyframes)):
+            return False
+        kf = self._keyframes[self._selected_index]
+        self._copied = KeyframePoint(
+            kf.time, kf.offset, kf.zoom, y=kf.y,
+            easing=kf.easing, hold=kf.hold)
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(json.dumps(
+                {"cut2clip_keyframe": self._copied.to_dict()}))
+        self._refresh()
+        return True
+
+    def paste_keyframe(self) -> bool:
+        point = self._copied
+        if point is None:
+            clipboard = QGuiApplication.clipboard()
+            text = clipboard.text() if clipboard is not None else ""
+            try:
+                data = json.loads(text)["cut2clip_keyframe"]
+                point = KeyframePoint.from_dict(data)
+            except (ValueError, KeyError, TypeError):
+                return False
+        self.add_keyframe(KeyframePoint(
+            self.preview_time_spin.value(), point.offset,
+            point.zoom, y=point.y, easing=point.easing,
+            hold=point.hold))
+        return True
+
+    # ------------------------------------------------------------ move tools
+
+    def _move_selected_to(self, new_time: float) -> None:
+        if self._selected_index is None or not (
+                0 <= self._selected_index < len(self._keyframes)):
+            return
+        self._push_history()
+        kf = self._keyframes[self._selected_index]
+        moved = KeyframePoint(
+            self._clamp_time(new_time), kf.offset, kf.zoom,
+            y=kf.y, easing=kf.easing, hold=kf.hold)
+        self._keyframes[self._selected_index] = moved
+        self._keyframes.sort(key=lambda k: k.time)
+        self._selected_index = self._keyframes.index(moved)
+        self._refresh()
+        self.keyframe_changed.emit(moved)
+        self._emit_all()
+
+    def snap_selected_to_playhead(self) -> None:
+        self._move_selected_to(self.preview_time_spin.value())
+
+    def nudge_selected(self, delta: float) -> None:
+        if self._selected_index is None or not (
+                0 <= self._selected_index < len(self._keyframes)):
+            return
+        self._move_selected_to(
+            self._keyframes[self._selected_index].time + delta)
+
+    def apply_preset(self, name: str) -> None:
+        """Add a ready-made 3s move starting at the playhead."""
+        start_x, start_y, start_zoom = interpolate_framing(
+            [k.as_tuple() for k in self._keyframes],
+            self.preview_time_spin.value(),
+            self.default_offset, self.default_zoom, self.default_y)
+        end_x, end_y, end_zoom = start_x, start_y, start_zoom
+        if name == "zoom-in":
+            end_zoom = start_zoom * 1.5
+        elif name == "zoom-out":
+            start_zoom = max(start_zoom, 1.5)
+            end_zoom = 1.0
+        elif name == "pan-left":
+            end_x = start_x - 0.5
+        elif name == "pan-right":
+            end_x = start_x + 0.5
+        elif name == "pan-up":
+            end_y = start_y - 0.5
+        elif name == "pan-down":
+            end_y = start_y + 0.5
+        else:
+            return
+        t0 = self.preview_time_spin.value()
+        t1 = min(self._max_time, t0 + 3.0)
+        if t1 - t0 < 0.5:  # playhead at the end: move backwards
+            t0 = max(self._min_time, t1 - 3.0)
+        self._push_history()
+        for point in (
+                KeyframePoint(t0, start_x, start_zoom, y=start_y,
+                              easing="smooth"),
+                KeyframePoint(t1, end_x, end_zoom, y=end_y,
+                              easing="smooth")):
+            self._keyframes = [
+                k for k in self._keyframes
+                if abs(k.time - point.time) >= 0.5]
+            self._keyframes.append(point)
+        self._keyframes.sort(key=lambda k: k.time)
+        self._selected_index = len(self._keyframes) - 1
+        self._refresh()
+        self._emit_all()
 
     # ------------------------------------------------------------ mouse/keys
 
@@ -868,6 +1134,7 @@ class TimelineWidget(QWidget):
         if index is not None:
             self._selected_index = index
             self._dragging = True
+            self._push_history()  # one undo for the whole drag
         elif ctrl:
             self.add_keyframe(KeyframePoint(
                 time, self.default_offset, self.default_zoom,
@@ -907,6 +1174,31 @@ class TimelineWidget(QWidget):
         if event.key() == Qt.Key.Key_D and \
                 event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.duplicate_selected()
+            event.accept()
+            return
+        ctrl = bool(event.modifiers()
+                    & Qt.KeyboardModifier.ControlModifier)
+        if ctrl and event.key() == Qt.Key.Key_Z:
+            self.undo()
+            event.accept()
+            return
+        if ctrl and event.key() in (Qt.Key.Key_Y,):
+            self.redo()
+            event.accept()
+            return
+        if ctrl and event.key() == Qt.Key.Key_C:
+            self.copy_selected()
+            event.accept()
+            return
+        if ctrl and event.key() == Qt.Key.Key_V:
+            self.paste_keyframe()
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            step = 1.0 if event.modifiers() & \
+                Qt.KeyboardModifier.ShiftModifier else 0.1
+            self.nudge_selected(
+                -step if event.key() == Qt.Key.Key_Left else step)
             event.accept()
             return
         super().keyPressEvent(event)
