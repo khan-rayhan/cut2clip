@@ -39,6 +39,18 @@
   minimum size so panels never overlap or cramp.
 
 ### Added
+- Manual frames editor in Review: place the main video frame
+  and the webcam (facecam) frame by hand on the output canvas
+  -- drag to move, corner handles to resize, arrow keys nudge,
+  numeric X/Y/W/H (%) for both the output position and the
+  source crop each frame is cut from (Source crop mode shows
+  the crop rectangles over the source frame, e.g. the facecam
+  corner). Presets: Full frame, Split video/webcam top-bottom
+  (either order), Side by side, and PiP webcam in any corner.
+  Apply to re-render composes the layout in one ffmpeg
+  split/crop/scale/overlay encode (effects, captions and music
+  still apply in the same pass) instead of auto-framing; the
+  live clip frame feeds the canvas so placement is WYSIWYG.
 - Keyframe editor details and tools: a summary line (count,
   time span, zoom and X ranges), per-keyframe move speed in
   the list, Undo/Redo (Ctrl+Z / Ctrl+Y), Copy/Paste keyframe

@@ -235,7 +235,8 @@ def test_auto_top3_processes_first_three_windows(app, tmp_path):
                      caption_language=None, effects="none",
                      music_path=None, music_volume=0.25,
                      framing_offset=0.0, framing_zoom=1.0,
-                     framing_keyframes=None, caption_custom=None):
+                     framing_keyframes=None, caption_custom=None,
+                     manual_layout=None):
             super().__init__()
             self.out_path = out_path
             FakeWorker.created.append(caption_style)

@@ -22,6 +22,7 @@ from .. import (__version__, audio_separation, captions, device_info,
 from ..hotkeys import DEFAULT_HOTKEY, HotkeyManager
 from ..keyframe_editor import KeyframePoint, TimelineWidget
 from ..keyframes import interpolate_framing, upsert_keyframe
+from ..manual_frames import ManualFramesEditor
 from .preview import ClipPreview
 from .theme import logo_pixmap
 from .window_chrome import app_icon, apply_dwm_titlebar
@@ -166,6 +167,9 @@ class MainWindow(QMainWindow):
         # Shift/Zoom sliders for the whole clip.
         self._keyframes: list = []
         self._run_keyframes: list | None = None
+        # Manual video+webcam layout for a re-render (dict from
+        # src.manual_frames); None = auto-framing/keyframes.
+        self._run_manual_layout: dict | None = None
         # Custom caption colours (hex); the other custom values live
         # on their controls.
         self._custom_primary = "#FFFFFF"
@@ -847,6 +851,17 @@ class MainWindow(QMainWindow):
             lambda _i: self._sync_preview_aspect())
         self._sync_preview_aspect()
         review_layout.addWidget(self.keyframe_timeline)
+        # Manual frames: place the main video frame and the
+        # webcam (facecam) frame by hand -- drag/resize on the
+        # output canvas, pick each source crop, presets for
+        # split/PiP/full. Apply re-renders with that layout
+        # instead of auto-framing/keyframes.
+        self.manual_frames = ManualFramesEditor()
+        self.manual_frames.set_can_apply(False)
+        self.manual_frames.apply_requested.connect(
+            self._on_apply_manual_frames)
+        self._sync_preview_aspect()
+        review_layout.addWidget(self.manual_frames)
         # Finished-clip extras: a thumbnail frame and the audio
         # tracks (full/voice/music) beside the selected clip.
         extras_row = QHBoxLayout()
@@ -1267,7 +1282,8 @@ class MainWindow(QMainWindow):
 
     def _start_processing(self, windows: list,
                           out_path: str | None = None,
-                          keyframes: list | None = None) -> None:
+                          keyframes: list | None = None,
+                          manual_layout: dict | None = None) -> None:
         out_dir = self.out_edit.text().strip()
         os.makedirs(out_dir, exist_ok=True)
         self.process_button.setEnabled(False)
@@ -1288,6 +1304,9 @@ class MainWindow(QMainWindow):
         # Keyframes for this run (a re-render's); None = whole-clip
         # Shift/Zoom only.
         self._run_keyframes = list(keyframes) if keyframes else None
+        # Manual layout for this run (a re-render's); None =
+        # auto-framing/keyframes as usual.
+        self._run_manual_layout = manual_layout
         self._process_next()
 
     def _on_cancel_batch(self) -> None:
@@ -1324,6 +1343,7 @@ class MainWindow(QMainWindow):
             self._reframe_offset = 0.0
             self._reframe_zoom = 1.0
             self._run_keyframes = None
+            self._run_manual_layout = None
             summary = (f"Finished: {getattr(self, '_saved_clips', 0)} "
                        f"saved, {self._failed_clips} failed.")
             if self._cancelled_clips:
@@ -1367,7 +1387,8 @@ class MainWindow(QMainWindow):
                                music_volume=self.music_volume_spin.value(),
                                framing_offset=self._reframe_offset,
                                framing_zoom=self._reframe_zoom,
-                               framing_keyframes=self._run_keyframes)
+                               framing_keyframes=self._run_keyframes,
+                               manual_layout=self._run_manual_layout)
         worker.progress.connect(self.statusBar().showMessage)
         worker.progress_pct.connect(self._on_clip_progress)
         worker.finished_file.connect(self._on_clip_done)
@@ -1438,6 +1459,7 @@ class MainWindow(QMainWindow):
             self.reframe_button.setEnabled(False)
             self.thumbnail_button.setEnabled(False)
             self.extract_audio_button.setEnabled(False)
+            self.manual_frames.set_can_apply(False)
             self._update_keyframe_ui()
             return
         path = item.text()
@@ -1445,20 +1467,25 @@ class MainWindow(QMainWindow):
             self.reframe_button.setEnabled(False)
             self.thumbnail_button.setEnabled(False)
             self.extract_audio_button.setEnabled(False)
+            self.manual_frames.set_can_apply(False)
             self._update_keyframe_ui()
             return
         self.thumbnail_button.setEnabled(True)
         self.extract_audio_button.setEnabled(True)
         self.preview.load(path)
         job = self._clip_sources.get(path)
-        self.reframe_button.setEnabled(bool(job) and job.get(
-            "reframe", True) and "start" in job)
+        can_reframe = bool(job) and job.get(
+            "reframe", True) and "start" in job
+        self.reframe_button.setEnabled(can_reframe)
+        self.manual_frames.set_can_apply(can_reframe)
         self._update_keyframe_ui()
 
-    def _on_reframe(self) -> None:
+    def _on_reframe(self, manual: bool = False) -> None:
         """Cut the selected clip again with the review sliders'
-        shift/zoom. The new clip lands beside the old one, with
-        '-reframed' in its name."""
+        shift/zoom -- or, when ``manual`` (or the manual-frames
+        editor is switched on), with the hand-placed video +
+        webcam layout instead. The new clip lands beside the old
+        one, with '-reframed' in its name."""
         item = self.outputs_list.currentItem()
         if item is None:
             return
@@ -1488,8 +1515,12 @@ class MainWindow(QMainWindow):
             base = stem + "-reframed"
         out_path = _unused_output_path(base + suffix)
         self._current_url = job["source"]
+        layout = self.manual_frames.layout()
+        manual_layout = layout.to_dict() \
+            if (manual or layout.enabled) else None
         self._start_processing([window], out_path=out_path,
-                               keyframes=self._keyframes or None)
+                               keyframes=self._keyframes or None,
+                               manual_layout=manual_layout)
 
     # ------------------------------------------------------------ custom captions
 
@@ -1825,15 +1856,20 @@ class MainWindow(QMainWindow):
         timeline = getattr(self, "keyframe_timeline", None)
         if timeline is not None:
             timeline.set_preview_frame(image)
+        manual = getattr(self, "manual_frames", None)
+        if manual is not None:
+            manual.set_frame_image(image)
 
     def _sync_preview_aspect(self) -> None:
-        timeline = getattr(self, "keyframe_timeline", None)
-        if timeline is None:
-            return
         aspect = {"vertical": 9 / 16, "square": 1.0,
                   "landscape": 16 / 9}.get(
                       self.aspect_combo.currentData(), 9 / 16)
-        timeline.set_preview_aspect(aspect)
+        timeline = getattr(self, "keyframe_timeline", None)
+        if timeline is not None:
+            timeline.set_preview_aspect(aspect)
+        manual = getattr(self, "manual_frames", None)
+        if manual is not None:
+            manual.set_aspect(aspect)
 
     def _on_timeline_keyframes(self, points) -> None:
         self._keyframes = sorted(p.as_tuple() for p in points)
@@ -1847,6 +1883,16 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 "Select a finished VOD clip first, then apply "
                 "keyframes to re-render it.")
+
+    def _on_apply_manual_frames(self) -> None:
+        """Manual-frames Apply: re-render with the hand-placed
+        video + webcam layout."""
+        if self.reframe_button.isEnabled():
+            self._on_reframe(manual=True)
+        else:
+            self.statusBar().showMessage(
+                "Select a finished VOD clip first, then apply "
+                "manual frames to re-render it.")
 
     def _selected_clip_path(self) -> str | None:
         item = self.outputs_list.currentItem()

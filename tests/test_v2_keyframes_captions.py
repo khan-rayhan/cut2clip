@@ -70,12 +70,14 @@ class _CapturingWorker(QThread):
                  caption_language=None, effects="none",
                  music_path=None, music_volume=0.25,
                  framing_offset=0.0, framing_zoom=1.0,
-                 framing_keyframes=None, caption_custom=None):
+                 framing_keyframes=None, caption_custom=None,
+                 manual_layout=None):
         super().__init__()
         self.out_path = out_path
         _CapturingWorker.created.append({
             "caption_style": caption_style,
             "caption_custom": caption_custom,
+            "manual_layout": manual_layout,
             "framing_keyframes": framing_keyframes,
             "framing_offset": framing_offset,
             "framing_zoom": framing_zoom})

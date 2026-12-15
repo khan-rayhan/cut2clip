@@ -137,7 +137,8 @@ class VodClipWorker(QThread):
                  framing_offset: float = 0.0,
                  framing_zoom: float = 1.0,
                  framing_keyframes=None,
-                 caption_custom: dict | None = None):
+                 caption_custom: dict | None = None,
+                 manual_layout: dict | None = None):
         super().__init__()
         self.url = url
         # Named window_start/window_end on purpose: ``start`` would
@@ -158,6 +159,7 @@ class VodClipWorker(QThread):
         self.framing_zoom = framing_zoom
         self.framing_keyframes = framing_keyframes
         self.caption_custom = caption_custom
+        self.manual_layout = manual_layout
         self._cancel_event = threading.Event()
 
     def cancel(self) -> None:
@@ -223,6 +225,7 @@ class VodClipWorker(QThread):
                              framing_zoom=self.framing_zoom,
                              framing_keyframes=self.framing_keyframes,
                              caption_custom=self.caption_custom,
+                             manual_layout=self.manual_layout,
                              log=self.progress.emit,
                              progress_cb=self._pipeline_progress)
             finally:

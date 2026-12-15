@@ -36,6 +36,56 @@ def _mix_music_only(input_path: str, music_path: str, music_volume: float,
     return output_path
 
 
+def _render_manual_layout(input_path: str, output_path: str,
+                          layout_dict: dict, out_w: int, out_h: int,
+                          ass_path: str | None = None,
+                          video_filters: str | None = None,
+                          music_path: str | None = None,
+                          music_volume: float = 0.25,
+                          music_has_voice: bool = True,
+                          performance_mode: str = "auto") -> str:
+    """Compose a manual video+webcam layout in one ffmpeg encode:
+    split the source, crop/scale each frame, overlay them on the
+    output canvas, then effects and caption burn-in, with the
+    original (or music-mixed) audio muxed in the same pass."""
+    from .effects import music_audio_chain
+    from .framing import _escape_filter_path
+    from .manual_frames import ManualLayout, ffmpeg_filter_graph
+    from .performance import ffmpeg_video_args
+    layout = ManualLayout.from_dict(layout_dict)
+    graph = ffmpeg_filter_graph(layout, out_w, out_h)
+    vf_parts = []
+    if video_filters:
+        vf_parts.append(video_filters)
+    if ass_path:
+        vf_parts.append(f"ass={_escape_filter_path(ass_path)}")
+    if vf_parts:
+        graph += f";[vout]{','.join(vf_parts)}[vfinal]"
+        video_label = "[vfinal]"
+    else:
+        video_label = "[vout]"
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", input_path]
+    if music_path:
+        cmd += ["-stream_loop", "-1", "-i", music_path]
+        graph += ";" + music_audio_chain(
+            music_volume, music_has_voice,
+            voice="[0:a]", music="[1:a]")
+        audio_label = "[aout]"
+    else:
+        audio_label = "0:a:0?"
+    cmd += ["-filter_complex", graph,
+            "-map", video_label, "-map", audio_label,
+            *ffmpeg_video_args(performance_mode),
+            "-c:a", "aac", "-shortest", "-movflags", "+faststart",
+            output_path]
+    result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),
+                        label="ffmpeg manual layout")
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"ffmpeg manual layout failed: {result.stderr[-500:]}")
+    return output_path
+
+
 def process_clip(input_path: str, output_path: str,
                  model: str = "tiny",
                  do_reframe: bool = True,
@@ -53,7 +103,8 @@ def process_clip(input_path: str, output_path: str,
                  framing_offset: float = 0.0,
                  framing_zoom: float = 1.0,
                  framing_keyframes=None,
-                 caption_custom: dict | None = None) -> str:
+                 caption_custom: dict | None = None,
+                 manual_layout: dict | None = None) -> str:
     """Process a clip with bounded-memory intermediates and one video encode.
 
     Transcription is performed on the source before re-framing. When both
@@ -77,7 +128,13 @@ def process_clip(input_path: str, output_path: str,
     (anchored at the offset/zoom values at t=0). ``caption_custom``
     is a dict of custom caption values (font, size, colours,
     outline, blur) used when ``caption_style`` is "custom"; the
-    four presets ignore it.
+    four presets ignore it. ``manual_layout`` is a
+    src.manual_frames.ManualLayout dict: when enabled, the main
+    video frame and webcam frame are placed by hand and composed
+    with one ffmpeg split/crop/overlay graph instead of
+    auto-framing (shift/zoom/keyframes are ignored for that
+    render); effects, captions and music still apply in the
+    same encode.
     """
     started = time.time()
     input_abs = os.path.normcase(os.path.realpath(os.path.abspath(input_path)))
@@ -159,7 +216,27 @@ def process_clip(input_path: str, output_path: str,
                                   play_res=(out_w, out_h),
                                   custom_style=caption_custom)
 
-        if do_reframe:
+        manual = None
+        if manual_layout:
+            from .manual_frames import ManualLayout
+            candidate = ManualLayout.from_dict(manual_layout)
+            if candidate.enabled:
+                manual = candidate.to_dict()
+        if do_reframe and manual is not None:
+            step = time.time()
+            _emit(base, "Composing manual frames…")
+            staged_output = os.path.join(work, "final.mp4")
+            _render_manual_layout(
+                input_path, staged_output, manual, out_w, out_h,
+                ass_path=ass_path, video_filters=vf,
+                music_path=music_path, music_volume=music_volume,
+                music_has_voice=music_has_voice,
+                performance_mode=performance_mode)
+            _emit(base + span, "Manual frames composed")
+            log(f"Manual layout ({manual.get('preset')}) encoded "
+                f"in {time.time() - step:.1f}s")
+            current = staged_output
+        elif do_reframe:
             step = time.time()
             _emit(base, "Finding subject…")
             framer = framing.Framer(input_path, performance_mode=performance_mode,
