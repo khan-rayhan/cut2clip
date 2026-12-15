@@ -197,9 +197,12 @@ def test_caption_combo_and_roundtrip(app):
     org, name = "ShortsAppTest", "TestCaptionStyle"
     QSettings(org, name).clear()  # a previous run saved "neon" here
     first = MainWindow(settings_org=org, settings_app=name)
-    assert first.caption_combo.count() == 5
-    assert [first.caption_combo.itemText(i) for i in range(5)] == [
-        "Hormozi", "TikTok", "Karaoke", "Neon", "Custom"]
+    assert first.caption_combo.count() == 10
+    assert [first.caption_combo.itemText(i)
+            for i in range(first.caption_combo.count())] == [
+        "Hormozi", "MrBeast bold", "TikTok", "Karaoke highlight",
+        "Neon glow", "Minimal clean", "Bangla bold", "Outline pop",
+        "Gradient", "Custom"]
     assert first.caption_combo.currentData() == "hormozi"
     assert first.caption_combo.currentText() == "Hormozi"
     first.caption_combo.setCurrentIndex(first.caption_combo.findData("neon"))
@@ -207,7 +210,7 @@ def test_caption_combo_and_roundtrip(app):
     first.close()
     second = MainWindow(settings_org=org, settings_app=name)
     assert second.caption_combo.currentData() == "neon"
-    assert second.caption_combo.currentText() == "Neon"
+    assert second.caption_combo.currentText() == "Neon glow"
     second.close()
 
 

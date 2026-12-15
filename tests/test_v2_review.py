@@ -60,7 +60,8 @@ def test_v2_controls_exist(app):
     assert window.language_combo.currentData() is None
     effects = [window.effects_combo.itemData(i)
                for i in range(window.effects_combo.count())]
-    assert effects == ["none", "vignette", "grade", "grain",
+    assert effects == ["none", "zoom_punch", "shake", "flash",
+                       "blur_bg", "vignette", "grade", "grain",
                        "letterbox", "cinematic", "glow"]
     assert window.music_edit.text() == ""
     assert window.music_volume_spin.value() == 0.25

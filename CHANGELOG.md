@@ -3,6 +3,22 @@
 ## [Unreleased]
 
 ### Added
+- Per-page details and quick actions across the wizard, Live
+  Monitor and Settings, one topic per page: Source gets Paste
+  link / Clear and a source summary (host, clip length, aspect,
+  language); Detect gets Select all / none / Top 3 only with a
+  selected-count line (Process Selected now follows the ticks);
+  Frame gets a framing summary and Reset shift/zoom; Caption
+  gets a sample preview strip and a plain-language description
+  of the chosen style; Effects describes the chosen look and
+  music; Export shows the full recipe summary and Open output
+  folder; Live Monitor gets Low/Medium/High threshold presets,
+  Clear log and a status line; Settings gets Reset defaults.
+  Wizard step pills no longer restyle on every keystroke.
+  Effects also gets a before/after compare (Original vs
+  With effect sample frames) that updates on card select.
+
+### Added
 - Trending caption styles as visual selectable cards in the
   Caption step -- Hormozi, MrBeast bold, Karaoke highlight,
   Neon glow, Minimal clean, Bangla bold (Nirmala UI),

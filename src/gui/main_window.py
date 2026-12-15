@@ -7,10 +7,10 @@ import os
 from PySide6.QtCore import (QPoint, QRect, QRectF, QSettings,
                             QStandardPaths, Qt, QTimer, QUrl)
 from PySide6.QtGui import (
-    QColor, QDesktopServices, QFont, QKeySequence, QPainter, QPainterPath,
-    QPen, QShortcut)
+    QColor, QDesktopServices, QFont, QImage, QKeySequence, QLinearGradient,
+    QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (
-    QColorDialog, QComboBox, QFileDialog, QFontComboBox, QFrame,
+    QApplication, QColorDialog, QComboBox, QFileDialog, QFontComboBox, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QGridLayout, QScrollArea, QSlider, QSpinBox, QDoubleSpinBox, QStackedWidget,
@@ -96,6 +96,32 @@ _CAPTION_CARDS = [
      '<font color="#00E5FF">HUGE</font>', "#101820"),
     ("Custom", "custom", "Your style", "#3A2A4A"),
 ]
+_CAPTION_DETAILS = {
+    "hormozi": "Big white words, spoken word in yellow.",
+    "mrbeast": "Extra-bold words with a bright green punch word.",
+    "tiktok": "Colourful word-by-word captions for TikTok/Reels.",
+    "karaoke": "Words light up as they are spoken.",
+    "neon": "Glowing neon highlight on the spoken word.",
+    "minimal": "Clean small captions, nothing shouting.",
+    "bangla": "Bold Bangla-friendly captions (Nirmala UI).",
+    "outline_pop": "Pink pop word with a strong outline.",
+    "gradient": "Each word a different colour (solid ramp).",
+    "custom": "Your font, colours, size, outline and glow below.",
+}
+_EFFECT_DETAILS = {
+    "none": "Clean video, no look applied.",
+    "zoom_punch": "Punch-in zoom every couple of seconds.",
+    "shake": "Short camera shake for energy.",
+    "flash": "Quick white flash accents.",
+    "blur_bg": "Blurred background fill around the frame.",
+    "vignette": "Darkened edges, focus in the middle.",
+    "grade": "Warm colour grade.",
+    "grain": "Film grain texture.",
+    "letterbox": "Cinematic black bars top and bottom.",
+    "cinematic": "Vignette + warm grade + grain together.",
+    "glow": "Soft glow over the whole frame.",
+}
+
 _EFFECT_CARDS = [
     ("None", "none", "—", "#EDE7F2"),
     ("Zoom punch", "zoom_punch", "ZOOM!", "#FFD9E8"),
@@ -1116,6 +1142,27 @@ class MainWindow(QMainWindow):
         self.live_clips = QListWidget()
         self.live_clips.setUniformItemSizes(True)
         live_layout.addWidget(self.live_clips)
+        live_detail_row = QHBoxLayout()
+        live_detail_row.setSpacing(8)
+        self.live_preset_buttons = {}
+        for name, value in (("low", 1.5), ("medium", 2.5), ("high", 3.5)):
+            btn = QPushButton(name.capitalize())
+            btn.setObjectName("secondary")
+            btn.setToolTip(f"Spike threshold {value} ({name}).")
+            btn.clicked.connect(
+                lambda _c=False, v=value: self.z_spin.setValue(v))
+            live_detail_row.addWidget(btn)
+            self.live_preset_buttons[name] = btn
+        self.clear_live_log_button = QPushButton("Clear log")
+        self.clear_live_log_button.setObjectName("secondary")
+        self.clear_live_log_button.clicked.connect(self.live_log.clear)
+        live_detail_row.addWidget(self.clear_live_log_button)
+        live_detail_row.addStretch()
+        live_layout.addLayout(live_detail_row)
+        self.live_detail_label = QLabel()
+        self.live_detail_label.setObjectName("muted")
+        self.live_detail_label.setWordWrap(True)
+        live_layout.addWidget(self.live_detail_label)
         self.pages.addWidget(self.live_tab)
         self.pages.addWidget(self.settings_tab)
 
@@ -1204,10 +1251,14 @@ class MainWindow(QMainWindow):
         finished_title = self.step4_panel.layout().itemAt(0).widget()
         if finished_title is not None:
             finished_title.setText("Finished clips")
+        # One heading only: the old "Finished Clips (Double-Click
+        # to Open):" line duplicates it inside Export.
+        self.finished_label.setText("Double-click a clip to open it.")
         self.outputs_list.setMinimumHeight(220)
         xl.addLayout(self._vod_buttons)
         xl.addWidget(self.vod_progress)
         xl.addWidget(self.step4_panel)
+        self._add_page_details(dl, fl, cl, el, xl)
         # Finished sub-panel keeps its own heading inside Export.
         panels = [(self.step1_panel, self._flow_sections[0][1]),
                   (detect_panel, dt), (frame_panel, ft),
@@ -1267,6 +1318,303 @@ class MainWindow(QMainWindow):
             lambda *_a: self._refresh_wizard())
         self._refresh_wizard()
 
+
+    @staticmethod
+    def _detail_label() -> QLabel:
+        label = QLabel()
+        label.setObjectName("muted")
+        label.setWordWrap(True)
+        return label
+
+    @staticmethod
+    def _detail_button(text, tip, slot) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setObjectName("secondary")
+        btn.setToolTip(tip)
+        btn.clicked.connect(slot)
+        return btn
+
+    def _add_page_details(self, dl, fl, cl, el, xl) -> None:
+        """Maximum useful detail per page, one topic per page:
+        a live summary line plus the quick actions that page was
+        missing. Summaries refresh from _refresh_page_details."""
+        # 1 Source: paste/clear + what will be cut.
+        s1 = self.step1_panel.layout()
+        row = QHBoxLayout(); row.setSpacing(8)
+        self.paste_source_button = self._detail_button(
+            "Paste link", "Paste a link or file path from the clipboard.",
+            self._on_paste_source)
+        self.clear_source_button = self._detail_button(
+            "Clear", "Clear the source link/file.", self._on_clear_source)
+        row.addWidget(self.paste_source_button)
+        row.addWidget(self.clear_source_button); row.addStretch()
+        s1.addLayout(row)
+        self.source_detail_label = self._detail_label(); s1.addWidget(self.source_detail_label)
+        # 2 Detect: selection actions + count.
+        row = QHBoxLayout(); row.setSpacing(8)
+        self.select_all_button = self._detail_button(
+            "Select all", "Tick every highlight window.",
+            lambda: self._set_window_checks("all"))
+        self.select_none_button = self._detail_button(
+            "Select none", "Untick every highlight window.",
+            lambda: self._set_window_checks("none"))
+        self.select_top3_button = self._detail_button(
+            "Top 3 only", "Tick only the three best windows.",
+            lambda: self._set_window_checks("top3"))
+        for b in (self.select_all_button, self.select_none_button,
+                  self.select_top3_button):
+            row.addWidget(b)
+        row.addStretch(); dl.addLayout(row)
+        self.detect_summary_label = self._detail_label(); dl.addWidget(self.detect_summary_label)
+        # 3 Frame: summary + reset, above the editors.
+        row = QHBoxLayout(); row.setSpacing(8)
+        self.frame_summary_label = self._detail_label()
+        row.addWidget(self.frame_summary_label, 1)
+        self.reset_framing_button = self._detail_button(
+            "Reset shift/zoom", "Back to Shift 0%, Zoom 100%.",
+            self._on_reset_framing)
+        row.addWidget(self.reset_framing_button)
+        fl.insertLayout(1, row)
+        # 4 Caption: sample preview + plain-language detail.
+        self.caption_preview_label = QLabel("THIS IS HUGE")
+        self.caption_preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.caption_preview_label.setMinimumHeight(54)
+        self.caption_preview_label.setStyleSheet(
+            "background:#241430;color:white;border-radius:14px;"
+            "font-size:24px;font-weight:800;padding:8px;")
+        cl.addWidget(self.caption_preview_label)
+        self.caption_detail_label = self._detail_label(); cl.addWidget(self.caption_detail_label)
+        # 5 Effects: before/after compare + what the look/music do.
+        compare = QHBoxLayout(); compare.setSpacing(10)
+        self.effect_before_label = QLabel(); self.effect_after_label = QLabel()
+        self.effect_before_caption = QLabel("Original")
+        self.effect_after_caption = QLabel("With effect")
+        for lab, cap in ((self.effect_before_label, self.effect_before_caption),
+                         (self.effect_after_label, self.effect_after_caption)):
+            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lab.setMinimumSize(240, 135)
+            lab.setStyleSheet("border-radius:14px;background:#241430;")
+            cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cap.setObjectName("muted")
+            col = QVBoxLayout(); col.setSpacing(4)
+            col.addWidget(lab); col.addWidget(cap)
+            compare.addLayout(col, 1)
+        el.addLayout(compare)
+        self._effect_preview_value = None
+        self.effects_detail_label = self._detail_label(); el.addWidget(self.effects_detail_label)
+        # 6 Export: full recipe summary + open folder.
+        self.export_summary_label = self._detail_label(); xl.addWidget(self.export_summary_label)
+        row = QHBoxLayout(); row.setSpacing(8)
+        self.open_output_folder_button = self._detail_button(
+            "Open output folder", "Open where finished clips are saved.",
+            self._on_open_output_folder)
+        row.addWidget(self.open_output_folder_button); row.addStretch()
+        xl.addLayout(row)
+        # Settings: reset everything to defaults.
+        row = QHBoxLayout(); row.setSpacing(8)
+        self.reset_defaults_button = self._detail_button(
+            "Reset defaults",
+            "Clip length 40s, Hormozi captions, no effects/music, "
+            "vertical, auto language/device/performance.",
+            self._on_reset_defaults)
+        row.addWidget(self.reset_defaults_button); row.addStretch()
+        self.settings_panel.layout().addLayout(row)
+        # Refresh summaries when anything they describe changes.
+        self.url_edit.textChanged.connect(lambda _t: self._refresh_page_details())
+        self.windows_list.itemChanged.connect(lambda _i: self._refresh_page_details())
+        self.outputs_list.model().rowsInserted.connect(lambda *_a: self._refresh_page_details())
+        self.outputs_list.model().rowsRemoved.connect(lambda *_a: self._refresh_page_details())
+        for combo in (self.aspect_combo, self.language_combo,
+                      self.caption_combo, self.effects_combo,
+                      self.model_combo, self.device_combo,
+                      self.performance_combo):
+            combo.currentIndexChanged.connect(lambda _i: self._refresh_page_details())
+        for spin in (self.duration_spin, self.music_volume_spin,
+                     self.custom_size_spin):
+            spin.valueChanged.connect(lambda _v: self._refresh_page_details())
+        self.music_edit.textChanged.connect(lambda _t: self._refresh_page_details())
+        self.out_edit.textChanged.connect(lambda _t: self._refresh_page_details())
+        self.offset_slider.valueChanged.connect(lambda _v: self._refresh_page_details())
+        self.zoom_slider.valueChanged.connect(lambda _v: self._refresh_page_details())
+        self._refresh_page_details()
+
+    @staticmethod
+    def _set_label(label, text: str) -> None:
+        if label is not None and label.text() != text:
+            label.setText(text)
+
+    def _refresh_page_details(self) -> None:
+        if not hasattr(self, "source_detail_label"):
+            return
+        source = self.url_edit.text().strip()
+        if source:
+            host = QUrl(source).host() or os.path.basename(source) or source
+            src = f"Source: {host}"
+        else:
+            src = "No source yet — paste a live/pre-recorded link or upload a file."
+        self._set_label(self.source_detail_label,
+            f"{src} · Clip {self.duration_spin.value()}s · "
+            f"{self.aspect_combo.currentText()} · "
+            f"Language {self.language_combo.currentText()}")
+        total = self.windows_list.count()
+        selected = sum(
+            self.windows_list.item(i).checkState() == Qt.CheckState.Checked
+            for i in range(total))
+        self._set_label(self.detect_summary_label,
+            f"{selected} of {total} selected · each clip "
+            f"{self.duration_spin.value()}s" if total else
+            "No windows yet — Detect a pre-recorded video on step 1.")
+        for b in (self.select_all_button, self.select_none_button,
+                  self.select_top3_button):
+            b.setEnabled(total > 0)
+        busy = getattr(self, "_current_vod_worker", None) is not None \
+            or bool(getattr(self, "_pending", []))
+        if not busy:
+            self.process_button.setEnabled(selected > 0)
+            self.auto_button.setEnabled(total > 0)
+        self._set_label(self.frame_summary_label,
+            f"{self.aspect_combo.currentText()} · "
+            f"Shift {self.offset_slider.value():+d}% · "
+            f"Zoom {self.zoom_slider.value()}% · "
+            f"{len(getattr(self, '_keyframes', []))} keyframes")
+        cap = self.caption_combo.currentData()
+        self._set_label(self.caption_detail_label,
+            f"{self.caption_combo.currentText()} — "
+            f"{_CAPTION_DETAILS.get(cap, '')} "
+            f"Language: {self.language_combo.currentText()}.")
+        music = self.music_edit.text().strip()
+        music_text = (f"Music: {os.path.basename(music)} at "
+                      f"{self.music_volume_spin.value():.0%} (ducks under voice)"
+                      if music else "Music: none")
+        if getattr(self, "_effect_preview_value", None) != self.effects_combo.currentData():
+            self._effect_preview_value = self.effects_combo.currentData()
+            self.effect_before_label.setPixmap(self._effect_sample_pixmap("none"))
+            self.effect_after_label.setPixmap(
+                self._effect_sample_pixmap(self._effect_preview_value))
+            self._set_label(self.effect_after_caption,
+                            f"With effect: {self.effects_combo.currentText()}")
+        self._set_label(self.effects_detail_label,
+            f"{self.effects_combo.currentText()} — "
+            f"{_EFFECT_DETAILS.get(self.effects_combo.currentData(), '')} "
+            f"{music_text}. Thumbnail/audio buttons use the selected finished clip.")
+        self._set_label(self.export_summary_label,
+            f"Recipe: {self.duration_spin.value()}s · "
+            f"{self.aspect_combo.currentText()} · "
+            f"{self.caption_combo.currentText()} captions · "
+            f"{self.effects_combo.currentText()} effects · "
+            f"Whisper {self.model_combo.currentText()} · "
+            f"{selected} selected · {self.outputs_list.count()} finished · "
+            f"Save to: {self.out_edit.text().strip() or '(not set)'}")
+        live = getattr(self, "live_detail_label", None)
+        if live is not None:
+            self._set_label(live,
+                f"Threshold {self.z_spin.value():.1f} "
+                f"({self._z_level_text(self.z_spin.value())}) · "
+                f"clip {self.duration_spin.value()}s · "
+                f"{self.caption_combo.currentText()} captions · "
+                f"{self.outputs_list.count()} finished clips. "
+                "Detect a live link on Make Clips step 1 first.")
+
+
+    @staticmethod
+    def _effect_sample_pixmap(effect: str) -> QPixmap:
+        """Sample frame with the chosen look approximated, for the
+        Effects before/after compare. Real render uses ffmpeg."""
+        img = QImage(320, 180, QImage.Format.Format_RGB32)
+        painter = QPainter(img)
+        grad = QLinearGradient(0, 0, 320, 180)
+        grad.setColorAt(0, QColor("#7B5EA7")); grad.setColorAt(1, QColor("#FF8B6B"))
+        painter.fillRect(img.rect(), grad)
+        painter.setBrush(QColor("#FFE3EE")); painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(128, 38, 64, 64)
+        painter.setBrush(QColor("#C22E63")); painter.drawRoundedRect(105, 108, 110, 52, 18, 18)
+        painter.setPen(QColor("white")); painter.setFont(QFont("Arial", 17, QFont.Weight.Bold))
+        painter.drawText(img.rect(), Qt.AlignmentFlag.AlignCenter, "SAMPLE")
+        painter.end()
+        if effect == "zoom_punch":
+            img = img.copy(45, 25, 230, 130).scaled(320, 180)
+        elif effect == "shake":
+            shifted = QImage(320, 180, QImage.Format.Format_RGB32)
+            shifted.fill(QColor("#241430")); pp = QPainter(shifted)
+            pp.drawImage(10, -6, img); pp.end(); img = shifted
+        elif effect in ("flash", "glow"):
+            painter = QPainter(img)
+            painter.fillRect(img.rect(), QColor(255, 255, 255, 105 if effect == "flash" else 55))
+            painter.end()
+        elif effect == "blur_bg":
+            img = img.scaled(40, 23).scaled(320, 180)
+            painter = QPainter(img); painter.drawImage(95, 25, img.copy(95, 25, 130, 130)); painter.end()
+        elif effect in ("vignette", "cinematic"):
+            painter = QPainter(img)
+            for i in range(28):
+                painter.setPen(QPen(QColor(0, 0, 0, 7), 2))
+                painter.drawRect(i, i, 320 - 2 * i, 180 - 2 * i)
+            if effect == "cinematic":
+                painter.fillRect(img.rect(), QColor(255, 150, 60, 35))
+            painter.end()
+        elif effect == "grade":
+            painter = QPainter(img); painter.fillRect(img.rect(), QColor(255, 140, 50, 55)); painter.end()
+        elif effect == "grain":
+            painter = QPainter(img)
+            for x in range(0, 320, 7):
+                for y in range(0, 180, 7):
+                    v = (x * 37 + y * 17) % 90
+                    painter.fillRect(x, y, 2, 2, QColor(v, v, v, 110))
+            painter.end()
+        elif effect == "letterbox":
+            painter = QPainter(img)
+            painter.fillRect(0, 0, 320, 28, QColor("black"))
+            painter.fillRect(0, 152, 320, 28, QColor("black")); painter.end()
+        return QPixmap.fromImage(img)
+
+    def _on_paste_source(self) -> None:
+        text = QApplication.clipboard().text().strip()
+        if text:
+            self.url_edit.setText(text)
+            self.statusBar().showMessage("Link pasted — press Detect.")
+        else:
+            self.statusBar().showMessage("Clipboard is empty.")
+
+    def _on_clear_source(self) -> None:
+        self.url_edit.clear()
+        self.info_label.setText("Paste a URL and press Detect.")
+        self._refresh_page_details()
+
+    def _set_window_checks(self, mode: str) -> None:
+        for i in range(self.windows_list.count()):
+            checked = mode == "all" or (mode == "top3" and i < 3)
+            self.windows_list.item(i).setCheckState(
+                Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+        self._refresh_page_details()
+
+    def _on_reset_framing(self) -> None:
+        self.offset_slider.setValue(0)
+        self.zoom_slider.setValue(100)
+        self._refresh_page_details()
+
+    def _on_open_output_folder(self) -> None:
+        folder = self.out_edit.text().strip()
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def _on_reset_defaults(self) -> None:
+        self._set_combo(self.model_combo, "tiny")
+        self._set_combo(self.caption_combo, "hormozi")
+        self._set_combo(self.device_combo, "auto")
+        self._set_combo(self.performance_combo, "auto")
+        self._set_combo(self.aspect_combo, "vertical")
+        self._set_combo(self.language_combo, None)
+        self._set_combo(self.effects_combo, "none")
+        self.duration_spin.setValue(40)
+        self.music_edit.clear()
+        self.music_volume_spin.setValue(0.25)
+        self.z_spin.setValue(2.5)
+        self._on_caption_style_changed()
+        _sync_cards(self.effects_card_buttons, "none")
+        self._refresh_page_details()
+        self.statusBar().showMessage("Settings reset to defaults.")
+
     def _wizard_valid(self, step: int) -> bool:
         if step == 0:
             return bool(self.url_edit.text().strip())
@@ -1298,10 +1646,11 @@ class MainWindow(QMainWindow):
             return
         step = self.wizard_stack.currentIndex()
         self._refresh_windows_empty_state()
-        for i, btn in enumerate(self.wizard_step_buttons):
-            btn.setObjectName("primary" if i == step else "secondary")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+        if getattr(self, "_wizard_polished_step", None) != step:
+            self._wizard_polished_step = step
+            for i, btn in enumerate(self.wizard_step_buttons):
+                btn.setObjectName("primary" if i == step else "secondary")
+                _repolish(btn)
         self.wizard_back_button.setEnabled(step > 0)
         last = step == len(self._WIZARD_STEPS) - 1
         self.wizard_next_button.setEnabled(
@@ -1436,6 +1785,7 @@ class MainWindow(QMainWindow):
         self._on_caption_style_changed()
         _sync_cards(self.effects_card_buttons,
                     self.effects_combo.currentData())
+        self._refresh_page_details()
 
     def _save_settings(self) -> None:
         self.settings.setValue("output_folder", self.out_edit.text())
@@ -1855,6 +2205,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "caption_card_buttons"):
             _sync_cards(self.caption_card_buttons,
                         self.caption_combo.currentData())
+        self._refresh_page_details()
 
     def _set_colour_button(self, button, hex_colour: str) -> None:
         """Paint a colour swatch on a button: its background is the
@@ -1982,6 +2333,7 @@ class MainWindow(QMainWindow):
 
     def _on_z_changed(self, value: float) -> None:
         self.z_level_label.setText(self._z_level_text(value))
+        self._refresh_page_details()
 
     def _on_live_toggle(self) -> None:
         if self._live_worker is not None:
