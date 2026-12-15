@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Changed
+- Keyframe editor UI tidy: buttons are now grouped into three
+  even rows (main actions with a wider Apply, edit tools, and
+  preset moves under their own label) with equal heights,
+  equal widths and consistent 8px gaps instead of crowded
+  differently-sized strips. The keyframe list selection uses
+  the Claymorphism pink instead of system blue, and timeline
+  time labels no longer clip at the strip's bottom edge.
 - Keyframe editor layout: the left editor column sits higher
   (tighter top spacing, slimmer timeline strip) and the
   keyframe list box is bigger (132-188 px tall, expanding),

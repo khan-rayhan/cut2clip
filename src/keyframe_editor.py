@@ -159,7 +159,7 @@ class _TimelineCanvas(QWidget):
             painter.drawText(x - 15, 15, 30, 12,
                              Qt.AlignmentFlag.AlignCenter, f"{t:.0f}s")
             t += tick
-        mid = h // 2 + 10
+        mid = h // 2 + 2
         painter.setPen(QPen(QColor(237, 217, 231), 4))
         painter.drawLine(10, mid, w - 10, mid)
         if len(self.keyframes) > 1:
@@ -405,7 +405,7 @@ class TimelineWidget(QWidget):
         self.default_hold = 0.0
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Keyframe editor")
-        self.setMinimumSize(780, 648)
+        self.setMinimumSize(780, 672)
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 2)
@@ -414,7 +414,7 @@ class TimelineWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         # Tight top spacing so the left editor sits higher,
         # leaving the freed height to the keyframe list box.
-        layout.setSpacing(7)
+        layout.setSpacing(9)
         outer.addLayout(layout, 1)
         title = QLabel("Keyframe editor")
         title.setObjectName("section")
@@ -447,6 +447,14 @@ class TimelineWidget(QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.keyframe_list.setUniformItemSizes(True)
         self.keyframe_list.setAlternatingRowColors(False)
+        self.keyframe_list.setStyleSheet(
+            "QListWidget { background: #FFFFFF; color: #4A2C6D;"
+            " border: 2px solid #EFE3F5; border-radius: 14px;"
+            " padding: 4px; outline: none; }"
+            "QListWidget::item { padding: 5px 8px;"
+            " border-radius: 8px; }"
+            "QListWidget::item:selected { background: #F7DCE8;"
+            " color: #4A2C6D; }")
         self.keyframe_list.currentRowChanged.connect(
             self._on_list_row)
         layout.addWidget(self.keyframe_list, 1)
@@ -512,8 +520,20 @@ class TimelineWidget(QWidget):
             "Interpolated framing preview values")
         self.preview_label.hide()
 
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
+        # Grouped action rows: one job per row, equal-width
+        # buttons, consistent 8px gaps -- no crowded strip of
+        # differently-sized buttons.
+        def action_row(buttons, stretch=1):
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            for button in buttons:
+                button.setSizePolicy(
+                    QSizePolicy.Policy.Expanding,
+                    QSizePolicy.Policy.Fixed)
+                row.addWidget(button, stretch)
+            return row
+
         self.add_button = self._button(
             "+ Add", "Add keyframe from detail controls",
             self._on_add_keyframe)
@@ -551,16 +571,26 @@ class TimelineWidget(QWidget):
         self._btn_add = self.add_button
         self._btn_remove = self.delete_button
         self._btn_reset = self.reset_button
+        # Row 1: main actions, Apply wider at the end.
+        main_row = QHBoxLayout()
+        main_row.setContentsMargins(0, 0, 0, 0)
+        main_row.setSpacing(8)
+        for button in (self.add_button, self.duplicate_button,
+                       self.delete_button, self.reset_button,
+                       self.apply_button):
+            button.setFixedHeight(40)
         for button in (self.add_button, self.duplicate_button,
                        self.delete_button, self.reset_button):
-            buttons.addWidget(button)
-        buttons.addStretch()
-        buttons.addWidget(self.apply_button)
-        layout.addLayout(buttons)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                 QSizePolicy.Policy.Fixed)
+            main_row.addWidget(button, 1)
+        self.apply_button.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        main_row.addWidget(self.apply_button, 2)
+        layout.addLayout(main_row)
 
-        # Edit tools: undo/redo, copy/paste, snap, nudge.
-        tools = QHBoxLayout()
-        tools.setSpacing(6)
+        # Row 2: edit tools in three groups -- history,
+        # clipboard, playhead -- all the same height/width.
         self.undo_button = self._tool_button(
             "Undo", "Undo last keyframe edit (Ctrl+Z)", self.undo)
         self.redo_button = self._tool_button(
@@ -581,21 +611,18 @@ class TimelineWidget(QWidget):
         self.nudge_forward_button = self._tool_button(
             "0.1s \u25b6", "Nudge selected keyframe 0.1s later",
             lambda: self.nudge_selected(0.1))
-        for button in (self.undo_button, self.redo_button,
-                       self.copy_button, self.paste_button,
-                       self.snap_button, self.nudge_back_button,
-                       self.nudge_forward_button):
-            tools.addWidget(button)
-        tools.addStretch()
-        layout.addLayout(tools)
+        layout.addLayout(action_row([
+            self.undo_button, self.redo_button, self.copy_button,
+            self.paste_button, self.snap_button,
+            self.nudge_back_button, self.nudge_forward_button]))
 
-        # One-click preset moves at the playhead (3s move).
-        presets = QHBoxLayout()
-        presets.setSpacing(6)
-        preset_label = QLabel("Preset move:")
+        # Row 3: preset moves, label on its own line above six
+        # equal buttons so nothing squeezes.
+        preset_label = QLabel("Preset move (3s, at playhead)")
         preset_label.setObjectName("muted")
-        presets.addWidget(preset_label)
+        layout.addWidget(preset_label)
         self.preset_buttons = {}
+        preset_list = []
         for name, text in (("zoom-in", "Zoom in"),
                            ("zoom-out", "Zoom out"),
                            ("pan-left", "Pan left"),
@@ -606,9 +633,8 @@ class TimelineWidget(QWidget):
                 text, f"Add a {text.lower()} preset move at the playhead",
                 lambda _checked=False, n=name: self.apply_preset(n))
             self.preset_buttons[name] = button
-            presets.addWidget(button)
-        presets.addStretch()
-        layout.addLayout(presets)
+            preset_list.append(button)
+        layout.addLayout(action_row(preset_list))
 
         # Live preview beside the editor: clean Source/Output
         # panel with one tidy transport row under it --
@@ -697,7 +723,7 @@ class TimelineWidget(QWidget):
     def _tool_button(self, text, accessible, slot):
         button = self._button(text, accessible, slot)
         button.setMinimumWidth(0)
-        button.setMinimumHeight(32)
+        button.setFixedHeight(34)
         return button
 
     # ------------------------------------------------------------ state
