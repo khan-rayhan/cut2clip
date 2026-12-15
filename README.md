@@ -1,23 +1,22 @@
 # Cut2Clip
 
 Cut2Clip is a free, open-source desktop app for Windows (macOS
-second) that turns video and live stream URLs into ready-to-post
-40-second vertical Shorts and Reels (9:16, 1080x1920, H.264/AAC,
-MP4).
+second). Give it a video or live stream URL and it makes
+ready-to-post 40-second vertical Shorts and Reels (9:16, 1080x1920,
+H.264/AAC, MP4).
 
-Paste a link and it does the rest: for recorded videos it finds the
-best moments from YouTube's Most Replayed heatmap, boosted by
-comment spikes — moments lots of viewers commented on with a
-timestamp ("1:23", "1:02:03") count extra (with an audio-energy and
-transcript fallback when there is no heatmap); for live streams it
-watches the chat and cuts a 40-second clip around every spike. Each
-clip is auto-framed on the speaker with MediaPipe and YOLOv8,
-smoothed so the camera never jumps, and captioned word by word in
-your choice of Hormozi, TikTok, karaoke or neon style with
-faster-whisper — all running locally on your PC, no cloud, no
-watermark, no subscription.
+For recorded videos, it finds the best moments from YouTube's Most
+Replayed heatmap. Moments that lots of viewers commented on with a
+timestamp ("1:23", "1:02:03") count extra, and when there is no
+heatmap it falls back to audio energy and the transcript. For live
+streams, it watches the chat and cuts a 40-second clip around every
+spike. Each clip keeps the speaker in frame (MediaPipe and YOLOv8,
+smoothed so the camera doesn't jump) and gets word-by-word captions
+from faster-whisper, in Hormozi, TikTok, karaoke or neon style.
+Everything runs locally on your PC. No cloud, no watermark, no
+subscription.
 
-Just install, paste a link, and your clips are ready. Built with the
+Install it, paste a link, and your clips are ready. Built with the
 GSD workflow — see `.planning/`.
 
 ## Status
