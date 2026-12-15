@@ -223,7 +223,7 @@ class _LivePreviewCanvas(QWidget):
         self.framing = (0.0, 0.0, 1.0)  # x, y, zoom
         self.aspect = 9.0 / 16.0
         self.time = 0.0
-        self.setMinimumSize(264, 360)
+        self.setMinimumSize(336, 360)
         self.setAccessibleName("Keyframe live preview")
         self.setAccessibleDescription(
             "Clip frame with the current framing crop outlined; "
@@ -398,7 +398,7 @@ class TimelineWidget(QWidget):
         self.default_hold = 0.0
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Keyframe editor")
-        self.setMinimumSize(720, 548)
+        self.setMinimumSize(780, 548)
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 2)
@@ -536,19 +536,48 @@ class TimelineWidget(QWidget):
         preview_panel.setSpacing(8)
         self.live_preview = _LivePreviewCanvas(self)
         preview_panel.addWidget(self.live_preview, 1)
+        # Transport: compact Play + time, so the scrubber gets
+        # a long clean track across most of the panel width.
         play_row = QHBoxLayout()
-        play_row.setContentsMargins(2, 0, 2, 0)
-        play_row.setSpacing(10)
+        play_row.setContentsMargins(0, 0, 0, 0)
+        play_row.setSpacing(8)
         self.preview_play_button = self._button(
             "Play", "Play the keyframe framing animation",
             self.toggle_preview_play)
-        self.preview_play_button.setMinimumWidth(84)
-        self.preview_play_button.setFixedWidth(84)
+        # Compact pill: theme button padding would clip "Play".
+        self.preview_play_button.setStyleSheet(
+            "QPushButton { padding: 4px 6px; }")
+        self.preview_play_button.setMinimumWidth(64)
+        self.preview_play_button.setFixedWidth(64)
+        self.preview_play_button.setMinimumHeight(32)
         play_row.addWidget(self.preview_play_button)
         self.preview_scrub = QSlider(Qt.Orientation.Horizontal)
+        self.preview_scrub.setObjectName("previewScrub")
         self.preview_scrub.setAccessibleName("Preview time scrubber")
-        self.preview_scrub.setMinimumHeight(28)
+        self.preview_scrub.setMinimumHeight(32)
+        self.preview_scrub.setCursor(
+            Qt.CursorShape.PointingHandCursor)
         self.preview_scrub.setRange(0, int(self._max_time * 10))
+        self.preview_scrub.setPageStep(10)  # 1 second
+        # Clean track: elapsed part pink, rest soft lilac-white,
+        # small white-ringed handle -- no ticks, no border box.
+        self.preview_scrub.setStyleSheet(
+            "QSlider#previewScrub { background: transparent; }"
+            "QSlider#previewScrub::groove:horizontal {"
+            " height: 6px; border: none; border-radius: 3px;"
+            " background: #E3D9F2; }"
+            "QSlider#previewScrub::sub-page:horizontal {"
+            " height: 6px; border: none; border-radius: 3px;"
+            " background: #C22E63; }"
+            "QSlider#previewScrub::add-page:horizontal {"
+            " height: 6px; border: none; border-radius: 3px;"
+            " background: #E3D9F2; }"
+            "QSlider#previewScrub::handle:horizontal {"
+            " width: 18px; height: 18px; margin: -6px 0;"
+            " border-radius: 9px; background: #C22E63;"
+            " border: none; }"
+            "QSlider#previewScrub::handle:horizontal:hover {"
+            " background: #A82556; }")
         self.preview_scrub.valueChanged.connect(
             lambda v: self.preview_time_spin.setValue(v / 10.0))
         play_row.addWidget(self.preview_scrub, 1)
@@ -558,11 +587,11 @@ class TimelineWidget(QWidget):
         self.preview_time_label.setAlignment(
             Qt.AlignmentFlag.AlignRight
             | Qt.AlignmentFlag.AlignVCenter)
-        self.preview_time_label.setFixedWidth(72)
+        self.preview_time_label.setFixedWidth(64)
         play_row.addWidget(self.preview_time_label)
         preview_panel.addLayout(play_row)
-        self.live_preview.setFixedWidth(264)
-        self.preview_scrub.setMinimumWidth(64)
+        self.live_preview.setFixedWidth(336)
+        self.preview_scrub.setMinimumWidth(160)
         outer.addLayout(preview_panel)
         self._preview_timer = QTimer(self)
         self._preview_timer.setInterval(50)

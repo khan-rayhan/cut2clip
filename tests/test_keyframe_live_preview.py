@@ -120,3 +120,21 @@ def test_live_preview_clean_transport(app):
                     widget.preview_time_label):
         assert control.geometry().right() <= panel_right + 2
     widget.close()
+
+
+def test_preview_scrubber_long_and_clean(app):
+    widget = TimelineWidget(max_time=20.0)
+    widget.resize(980, 620)
+    widget.show()
+    app.processEvents()
+    # Longer scrubber: wide panel, compact Play/time, so the
+    # scrub track gets most of the transport row.
+    assert widget.live_preview.width() >= 320
+    assert widget.preview_scrub.width() >= 170
+    assert widget.preview_play_button.width() <= 72
+    assert widget.preview_time_label.width() <= 68
+    # Clean filled track (elapsed part pink, rest soft).
+    style = widget.preview_scrub.styleSheet()
+    assert "sub-page" in style and "add-page" in style
+    assert widget.preview_scrub.minimumHeight() >= 28
+    widget.close()

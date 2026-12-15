@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Changed
+- Longer, cleaner keyframe preview scrubber: the live-preview
+  panel is wider (336 px) with a compact Play button and time
+  readout, so the time scrubber now spans most of the transport
+  row (about 192 px, more than double the old track). The track
+  is a thin clean bar -- elapsed part pink, rest soft lilac --
+  with a round pink handle and no ticks or border box.
 - Cleaner keyframe live preview: the panel is now just a
   borderless lilac Source stage (crop outlined, outside dimmed)
   over an Output stage, one small label each with the framing
