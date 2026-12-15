@@ -1,0 +1,22 @@
+# Dependabot: weekly update PRs for Python dependencies and
+# GitHub Actions, so vulnerable or outdated packages surface as
+# reviewable pull requests instead of going unnoticed.
+# (Dependabot *alerts* themselves are a repo setting:
+# Settings -> Code security -> Dependabot alerts.)
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
