@@ -7,7 +7,8 @@ import os
 from PySide6.QtCore import (QPoint, QRect, QRectF, QSettings,
                             QStandardPaths, Qt, QTimer, QUrl)
 from PySide6.QtGui import (
-    QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen)
+    QColor, QDesktopServices, QFont, QKeySequence, QPainter, QPainterPath,
+    QPen, QShortcut)
 from PySide6.QtWidgets import (
     QColorDialog, QComboBox, QFileDialog, QFontComboBox, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -15,16 +16,27 @@ from PySide6.QtWidgets import (
     QScrollArea, QSlider, QSpinBox, QDoubleSpinBox, QStackedWidget,
     QVBoxLayout, QWidget)
 
-from .. import __version__, captions, device_info, highlights, ingestion, updates
+from .. import (__version__, audio_separation, captions, device_info,
+                highlights, ingestion, platform_presets, presets,
+                thumbnail, updates)
+from ..hotkeys import DEFAULT_HOTKEY, HotkeyManager
+from ..keyframe_editor import KeyframePoint, TimelineWidget
 from ..keyframes import interpolate_keyframes, upsert_keyframe
 from .preview import ClipPreview
-from .theme import background_blurred_pixmap, background_pixmap, logo_pixmap
+from .theme import logo_pixmap
 from .workers import (AppDownloadWorker, AppUpdateCheckWorker, ClipsWorker,
                       DeviceDetectWorker, LiveWorker, ProbeWorker,
-                      VodClipWorker, YtDlpCheckWorker, YtDlpUpdateWorker)
+                      TaskWorker, VodClipWorker, YtDlpCheckWorker,
+                      YtDlpUpdateWorker)
 
 ORG = "ShortsApp"
 APP = "ShortsApp"
+
+# QSettings key remembering which yt-dlp version's update popup
+# the user dismissed with "Later", so the silent launch check
+# does not pop the same dialog on every launch. A newer yt-dlp
+# than the dismissed one pops again; a manual check always does.
+_YTDLP_DISMISSED_KEY = "updates/ytdlp_dismissed_version"
 
 # Display text for the bottom option dropdowns: the shown word starts
 # with a capital letter, while the stored value stays lowercase so the
@@ -131,7 +143,7 @@ class _FontComboBox(QFontComboBox):
 class MainWindow(QMainWindow):
     def __init__(self, settings_org: str = ORG, settings_app: str = APP):
         super().__init__()
-        self.setWindowTitle(f"Cut2Clip v{__version__} — 40-second clips")
+        self.setWindowTitle(f"Cut2Clip v{__version__} — Shorts/Reels clips")
         self.resize(860, 900)
         self.setAcceptDrops(True)
         self.settings = QSettings(settings_org, settings_app)
@@ -156,16 +168,23 @@ class MainWindow(QMainWindow):
         self._custom_primary = "#FFFFFF"
         self._custom_highlight = "#FFFF00"
         self._custom_outline = "#000000"
-        # Main-window background artwork, cover-scaled and cached per size.
-        self._bg_pixmap = background_pixmap()
-        self._bg_blurred = background_blurred_pixmap()
-        self._bg_scaled = None
-        self._bg_blurred_scaled = None
         self._live_worker: LiveWorker | None = None
         # Update checks: run once, silently, shortly after the window
         # is first shown (never in tests, which never show it).
         self._update_check_started = False
         self._ytdlp_latest: str | None = None
+        # VOD batch cancel state.
+        self._current_vod_worker = None
+        self._cancel_requested = False
+        self._cancelled_clips = 0
+        # Ctrl+Alt+M toggles live monitoring (in-app shortcut; the
+        # manager owns the toggle state, see src/hotkeys.py).
+        self._hotkey_manager = HotkeyManager(
+            on_toggle=self._on_hotkey_toggle)
+        self._hotkey_shortcut = QShortcut(
+            QKeySequence("Ctrl+Alt+M"), self)
+        self._hotkey_shortcut.activated.connect(
+            self._hotkey_manager.trigger)
         self._build_ui()
         self._load_settings()
         # Device & GPU detection runs on a worker thread (see
@@ -194,11 +213,6 @@ class MainWindow(QMainWindow):
         ]
 
     # ------------------------------------------------------------ UI
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        self._bg_scaled = None  # rebuilt on the next paint
-        self._bg_blurred_scaled = None
-        super().resizeEvent(event)
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
         super().showEvent(event)
@@ -243,15 +257,6 @@ class MainWindow(QMainWindow):
             self._on_detect()
         else:
             super().dropEvent(event)
-
-    @staticmethod
-    def _cover_scaled(pixmap, size):
-        """Scale a pixmap to cover a size, centre-cropped."""
-        scaled = pixmap.scaled(
-            size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        x = (scaled.width() - size.width()) // 2
-        y = (scaled.height() - size.height()) // 2
-        return scaled.copy(x, y, size.width(), size.height())
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
         """Claymorphism page: warm cream background with a soft
@@ -477,8 +482,50 @@ class MainWindow(QMainWindow):
             "Caption language for Whisper. Auto detects it; pick a "
             "language when Auto gets it wrong.")
         aspect_row.addWidget(self.language_combo)
+        duration_label = QLabel("Clip length:")
+        duration_label.setObjectName("option")
+        aspect_row.addWidget(duration_label)
+        self.duration_spin = QSpinBox()
+        self.duration_spin.setRange(10, 120)
+        self.duration_spin.setValue(40)
+        self.duration_spin.setSuffix(" s")
+        self.duration_spin.setToolTip(
+            "How long each clip is, 10-120 seconds (40 by default). "
+            "Applies to highlight windows and live clips; Detect "
+            "again after changing it to re-pick the windows.")
+        aspect_row.addWidget(self.duration_spin)
         aspect_row.addStretch()
         s2.addLayout(aspect_row)
+        # Presets: platform starting points plus your own saved
+        # looks (src/platform_presets.py + src/presets.py). Applying
+        # one sets the controls above/below; nothing is processed
+        # until you press Detect/Process as usual.
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(8)
+        preset_label = QLabel("Preset:")
+        preset_label.setObjectName("option")
+        preset_row.addWidget(preset_label)
+        self.preset_combo = QComboBox()
+        self._refresh_preset_combo()
+        preset_row.addWidget(self.preset_combo)
+        self.preset_apply_button = QPushButton("Apply preset")
+        self.preset_apply_button.setObjectName("secondary")
+        self.preset_apply_button.setToolTip(
+            "Set performance, captions, effects, aspect, music "
+            "volume and clip length from the chosen preset.")
+        self.preset_apply_button.clicked.connect(self._on_apply_preset)
+        preset_row.addWidget(self.preset_apply_button)
+        self.preset_name_edit = QLineEdit()
+        self.preset_name_edit.setPlaceholderText("Name for your preset ...")
+        preset_row.addWidget(self.preset_name_edit)
+        self.preset_save_button = QPushButton("Save preset")
+        self.preset_save_button.setObjectName("secondary")
+        self.preset_save_button.setToolTip(
+            "Save the current settings under the name on the left.")
+        self.preset_save_button.clicked.connect(self._on_save_preset)
+        preset_row.addWidget(self.preset_save_button)
+        preset_row.addStretch()
+        s2.addLayout(preset_row)
         settings_layout.addWidget(step2)
 
         # Device & GPU: what this machine actually has, and what the
@@ -703,6 +750,16 @@ class MainWindow(QMainWindow):
             "no ticking needed.")
         self.auto_button.clicked.connect(self._on_auto_top3)
         vod_buttons.addWidget(self.auto_button)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setObjectName("danger")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.setToolTip(
+            "Stop this batch: queued clips are dropped and the "
+            "clip being made stops at its next progress step. "
+            "Finished clips stay.")
+        self.cancel_button.clicked.connect(self._on_cancel_batch)
+        vod_buttons.addWidget(self.cancel_button)
+        vod_buttons.addStretch()
         s4.addLayout(vod_buttons)
         self.vod_progress = QProgressBar()
         self.vod_progress.setVisible(False)
@@ -726,6 +783,7 @@ class MainWindow(QMainWindow):
         reframe_row.setSpacing(8)
         reframe_row.addWidget(QLabel("Shift:"))
         self.offset_slider = QSlider(Qt.Orientation.Horizontal)
+        self.offset_slider.setMinimumHeight(32)
         self.offset_slider.setRange(-100, 100)
         self.offset_slider.setValue(0)
         self.offset_slider.setToolTip(
@@ -734,6 +792,7 @@ class MainWindow(QMainWindow):
         reframe_row.addWidget(self.offset_slider, 1)
         reframe_row.addWidget(QLabel("Zoom:"))
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
+        self.zoom_slider.setMinimumHeight(32)
         self.zoom_slider.setRange(100, 200)
         self.zoom_slider.setValue(100)
         self.zoom_slider.setToolTip("Zoom into the crop (100% = as cut).")
@@ -769,6 +828,34 @@ class MainWindow(QMainWindow):
         self.keyframe_label.setObjectName("muted")
         keyframe_row.addWidget(self.keyframe_label, 1)
         review_layout.addLayout(keyframe_row)
+        # Visual keyframe timeline (src/keyframe_editor.py), synced
+        # with the keyframe list above in both directions.
+        self.keyframe_timeline = TimelineWidget(max_time=40.0)
+        self.keyframe_timeline.keyframes_changed.connect(
+            self._on_timeline_keyframes)
+        review_layout.addWidget(self.keyframe_timeline)
+        # Finished-clip extras: a thumbnail frame and the audio
+        # tracks (full/voice/music) beside the selected clip.
+        extras_row = QHBoxLayout()
+        extras_row.setSpacing(8)
+        self.thumbnail_button = QPushButton("Save thumbnail")
+        self.thumbnail_button.setObjectName("secondary")
+        self.thumbnail_button.setToolTip(
+            "Save a thumbnail image from the selected clip into a "
+            "_thumbnails folder beside it.")
+        self.thumbnail_button.setEnabled(False)
+        self.thumbnail_button.clicked.connect(self._on_save_thumbnail)
+        extras_row.addWidget(self.thumbnail_button)
+        self.extract_audio_button = QPushButton("Extract audio")
+        self.extract_audio_button.setObjectName("secondary")
+        self.extract_audio_button.setToolTip(
+            "Extract the selected clip's audio beside it: full, "
+            "voice-leaning and music-leaning tracks.")
+        self.extract_audio_button.setEnabled(False)
+        self.extract_audio_button.clicked.connect(self._on_extract_audio)
+        extras_row.addWidget(self.extract_audio_button)
+        extras_row.addStretch()
+        review_layout.addLayout(extras_row)
         s4.addWidget(self.review_panel)
         content_layout.addWidget(step4)
         self._flow_sections.append((step4, t4))
@@ -892,6 +979,47 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("Ready.")
         self.setCentralWidget(central)
+        self._apply_accessible_names()
+
+    def _apply_accessible_names(self) -> None:
+        """ECC Minor: every interactive control gets an accessible
+        name, so screen readers announce more than the current
+        value (combos/spins/sliders have no text of their own)."""
+        names = {
+            "nav_list": "Main navigation",
+            "url_edit": "Video or live stream URL",
+            "out_edit": "Output folder",
+            "music_edit": "Background music file",
+            "model_combo": "Whisper model",
+            "performance_combo": "Performance profile",
+            "device_combo": "Processing device",
+            "aspect_combo": "Output aspect ratio",
+            "language_combo": "Caption language",
+            "duration_spin": "Clip length in seconds",
+            "preset_combo": "Preset",
+            "preset_name_edit": "New preset name",
+            "caption_combo": "Caption style",
+            "custom_font_combo": "Custom caption font",
+            "custom_size_spin": "Custom caption size",
+            "custom_outline_spin": "Custom caption outline width",
+            "custom_blur_spin": "Custom caption glow",
+            "effects_combo": "Effects preset",
+            "music_volume_spin": "Music volume",
+            "windows_list": "Highlight windows",
+            "outputs_list": "Finished clips",
+            "offset_slider": "Crop shift",
+            "zoom_slider": "Crop zoom",
+            "vod_progress": "Clip processing progress",
+            "cancel_button": "Cancel batch",
+            "z_spin": "Live spike threshold",
+            "live_log": "Live monitor log",
+            "live_clips": "Live clips",
+            "live_progress": "Live clip progress",
+        }
+        for attr, name in names.items():
+            widget = getattr(self, attr, None)
+            if widget is not None:
+                widget.setAccessibleName(name)
 
     # ------------------------------------------------------------ navigation
 
@@ -929,6 +1057,12 @@ class MainWindow(QMainWindow):
                         self.settings.value("caption_language", None))
         self._set_combo(self.effects_combo,
                         self.settings.value("effects", "none"))
+        try:
+            self.duration_spin.setValue(int(round(
+                highlights.clamp_clip_len(
+                    self.settings.value("clip_duration", 40)))))
+        except (TypeError, ValueError):
+            self.duration_spin.setValue(40)
         self.music_edit.setText(self.settings.value("music_path", ""))
         try:
             self.music_volume_spin.setValue(
@@ -979,6 +1113,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("caption_language",
                                self.language_combo.currentData())
         self.settings.setValue("effects", self.effects_combo.currentData())
+        self.settings.setValue("clip_duration", self.duration_spin.value())
         self.settings.setValue("music_path", self.music_edit.text().strip())
         self.settings.setValue("music_volume",
                                self.music_volume_spin.value())
@@ -1065,7 +1200,8 @@ class MainWindow(QMainWindow):
 
     def _load_windows(self) -> None:
         self.statusBar().showMessage("Finding highlight windows ...")
-        worker = ClipsWorker(self._current_url, top_n=5)
+        worker = ClipsWorker(self._current_url, top_n=5,
+                             clip_len=float(self.duration_spin.value()))
         worker.finished_windows.connect(self._on_windows)
         worker.failed.connect(self._on_detect_failed)
         worker.finished.connect(lambda: self._workers.remove(worker))
@@ -1122,12 +1258,16 @@ class MainWindow(QMainWindow):
         os.makedirs(out_dir, exist_ok=True)
         self.process_button.setEnabled(False)
         self.auto_button.setEnabled(False)
+        self.cancel_button.setEnabled(True)
+        self._cancel_requested = False
+        self._cancelled_clips = 0
         self.vod_progress.setVisible(True)
         self.vod_progress.setValue(0)
         self._pending = list(windows)
         self._total_clips = len(windows)
         self._done_clips = 0
         self._failed_clips = 0
+        self._saved_clips = 0
         # Review re-render: the one clip writes to this path instead
         # of a stamp-named file.
         self._run_out_path = out_path
@@ -1136,17 +1276,44 @@ class MainWindow(QMainWindow):
         self._run_keyframes = list(keyframes) if keyframes else None
         self._process_next()
 
+    def _on_cancel_batch(self) -> None:
+        """Cancel the VOD batch: drop queued clips and ask the
+        running clip to stop at its next progress step. Finished
+        clips stay; the summary says what was cancelled."""
+        dropped = len(self._pending)
+        self._pending = []
+        self._cancel_requested = True
+        self._cancelled_clips += dropped
+        self.cancel_button.setEnabled(False)
+        if self._current_vod_worker is not None:
+            self._current_vod_worker.cancel()
+            self.statusBar().showMessage(
+                "Cancelling — the current clip stops at its next step…")
+        else:
+            self._process_next()
+
+    def _on_clip_cancelled(self) -> None:
+        self._done_clips += 1
+        self._cancelled_clips += 1
+        self._current_vod_worker = None
+        self._process_next()
+
     def _process_next(self) -> None:
         if not self._pending:
             self.process_button.setEnabled(True)
             self.auto_button.setEnabled(True)
+            self.cancel_button.setEnabled(False)
+            self._current_vod_worker = None
             self.vod_progress.setVisible(False)
             # A re-render's shift/zoom and keyframes apply to that
             # run only.
             self._reframe_offset = 0.0
             self._reframe_zoom = 1.0
             self._run_keyframes = None
-            summary = f"Finished: {self._done_clips - self._failed_clips} saved, {self._failed_clips} failed."
+            summary = (f"Finished: {getattr(self, '_saved_clips', 0)} "
+                       f"saved, {self._failed_clips} failed.")
+            if self._cancelled_clips:
+                summary += f" {self._cancelled_clips} cancelled."
             self.statusBar().showMessage(summary)
             return
         window = self._pending.pop(0)
@@ -1191,6 +1358,8 @@ class MainWindow(QMainWindow):
         worker.progress_pct.connect(self._on_clip_progress)
         worker.finished_file.connect(self._on_clip_done)
         worker.failed.connect(self._on_clip_failed)
+        worker.cancelled.connect(self._on_clip_cancelled)
+        self._current_vod_worker = worker
         worker.finished.connect(lambda: self._workers.remove(worker))
         self._workers.append(worker)
         worker.start()
@@ -1204,19 +1373,23 @@ class MainWindow(QMainWindow):
             f"{max(0, min(100, pct))}% {label}")
 
     def _on_clip_done(self, path: str) -> None:
+        self._current_vod_worker = None
         self.outputs_list.addItem(path)
         if self._current_job is not None:
             # Remember where this clip came from so the review step
             # can re-render it with adjusted framing.
             self._clip_sources[path] = dict(self._current_job)
         self._done_clips += 1
+        self._saved_clips = getattr(self, "_saved_clips", 0) + 1
         # The clip's transcription resolved the real backend.
         self._update_active_backend()
         self._process_next()
 
     def _on_clip_failed(self, message: str) -> None:
+        self._current_vod_worker = None
         QMessageBox.warning(self, "Clip Failed", message)
         self._done_clips += 1
+        self._failed_clips += 1
         # The clip may have failed after transcription, in which
         # case last_resolved_device() is already set — show what
         # it actually ran on, like _on_clip_done does.
@@ -1249,13 +1422,19 @@ class MainWindow(QMainWindow):
         self._keyframes = []
         if item is None:
             self.reframe_button.setEnabled(False)
+            self.thumbnail_button.setEnabled(False)
+            self.extract_audio_button.setEnabled(False)
             self._update_keyframe_ui()
             return
         path = item.text()
         if not path or not os.path.isfile(path):
             self.reframe_button.setEnabled(False)
+            self.thumbnail_button.setEnabled(False)
+            self.extract_audio_button.setEnabled(False)
             self._update_keyframe_ui()
             return
+        self.thumbnail_button.setEnabled(True)
+        self.extract_audio_button.setEnabled(True)
         self.preview.load(path)
         job = self._clip_sources.get(path)
         self.reframe_button.setEnabled(bool(job) and job.get(
@@ -1398,6 +1577,16 @@ class MainWindow(QMainWindow):
         can_reframe = self.reframe_button.isEnabled()
         self.add_keyframe_button.setEnabled(can_reframe)
         self.clear_keyframes_button.setEnabled(bool(count) and can_reframe)
+        timeline = getattr(self, "keyframe_timeline", None)
+        if timeline is not None:
+            duration = self.preview.duration_s or float(
+                self.duration_spin.value())
+            timeline.set_max_time(max(10.0, duration))
+            offset, zoom = self._slider_framing()
+            timeline.default_offset = offset
+            timeline.default_zoom = zoom
+            timeline.set_keyframes(
+                [KeyframePoint(t, o, z) for t, o, z in self._keyframes])
 
     # ------------------------------------------------------------ music
 
@@ -1445,7 +1634,8 @@ class MainWindow(QMainWindow):
                                        caption_language=self.language_combo.currentData(),
                                        effects=self.effects_combo.currentData(),
                                        music_path=self.music_edit.text().strip() or None,
-                                       music_volume=self.music_volume_spin.value())
+                                       music_volume=self.music_volume_spin.value(),
+                                       clip_len=float(self.duration_spin.value()))
         self._live_worker.event.connect(self._on_live_event)
         self._live_worker.failed.connect(self._on_live_failed)
         self._live_worker.stopped.connect(self._on_live_stopped)
@@ -1487,6 +1677,7 @@ class MainWindow(QMainWindow):
 
     def _on_live_stopped(self) -> None:
         self._live_worker = None
+        self._hotkey_manager.set_toggle_state(False)
         self.live_button.setEnabled(True)
         self.live_button.setObjectName("accent")
         _repolish(self.live_button)
@@ -1512,6 +1703,162 @@ class MainWindow(QMainWindow):
         else:
             self.live_button.setEnabled(False)
             self.live_button.setText("Finishing Clips ...")
+
+    # ------------------------------------------------------------ presets
+
+    def _refresh_preset_combo(self) -> None:
+        """Platform presets first, then built-in and user presets."""
+        current = self.preset_combo.currentData() \
+            if hasattr(self, "preset_combo") else None
+        if not hasattr(self, "preset_combo"):
+            self.preset_combo = QComboBox()
+        self.preset_combo.clear()
+        for platform in platform_presets.PLATFORMS:
+            spec = platform_presets.PlatformPresetManager \
+                .get_platform_spec(platform)
+            self.preset_combo.addItem(spec["name"], platform)
+        for preset in presets.PresetManager.list_presets():
+            if preset["name"] in platform_presets.PLATFORMS:
+                continue
+            self.preset_combo.addItem(
+                preset["title"], f"preset:{preset['name']}")
+        if current:
+            self._set_combo(self.preset_combo, current)
+
+    def _apply_preset_values(self, values: dict) -> None:
+        self._set_combo(self.performance_combo,
+                        values.get("performance_mode")
+                        or values.get("performance"))
+        self._set_combo(self.caption_combo, values.get("caption_style"))
+        effects = values.get("effects")
+        if isinstance(effects, (list, tuple)):
+            effects = effects[0] if effects else "none"
+        self._set_combo(self.effects_combo, effects or "none")
+        self._set_combo(self.aspect_combo, values.get("aspect"))
+        self._set_combo(self.device_combo, values.get("device"))
+        if values.get("music_volume") is not None:
+            self.music_volume_spin.setValue(float(values["music_volume"]))
+        duration = values.get("clip_duration", values.get("duration_hint"))
+        if duration is not None:
+            self.duration_spin.setValue(int(round(
+                highlights.clamp_clip_len(duration))))
+        self._on_caption_style_changed()
+        self._save_settings()
+
+    def _on_apply_preset(self) -> None:
+        choice = self.preset_combo.currentData() or ""
+        if choice.startswith("preset:"):
+            values = presets.PresetManager.load_preset(choice[7:])
+            label = self.preset_combo.currentText()
+        else:
+            values = platform_presets.apply_platform_preset(
+                choice, "", "")
+            label = self.preset_combo.currentText()
+        if not values:
+            QMessageBox.warning(self, "Preset not found",
+                                "That preset could not be loaded.")
+            return
+        self._apply_preset_values(values)
+        self.statusBar().showMessage(
+            f"Preset applied: {label}. Detect again to re-pick "
+            f"windows at the new clip length.")
+
+    def _on_save_preset(self) -> None:
+        name = self.preset_name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Name the preset",
+                                "Type a name for your preset first.")
+            return
+        ok = presets.PresetManager.save_preset(
+            name,
+            performance=self.performance_combo.currentData(),
+            caption_style=self.caption_combo.currentData(),
+            effects=self.effects_combo.currentData(),
+            music=None,
+            music_volume=self.music_volume_spin.value(),
+            music_has_voice=True,
+            aspect=self.aspect_combo.currentData(),
+            device=self.device_combo.currentData(),
+            framing_offset=self._slider_framing()[0],
+            framing_zoom=self._slider_framing()[1],
+            clip_duration=self.duration_spin.value())
+        if not ok:
+            QMessageBox.warning(
+                self, "Could not save preset",
+                "Use letters, numbers, spaces, - or _ (max 64 "
+                "characters), and not a built-in preset name.")
+            return
+        self._refresh_preset_combo()
+        self._set_combo(self.preset_combo, f"preset:{name}")
+        self.preset_name_edit.clear()
+        self.statusBar().showMessage(f"Preset saved: {name}.")
+
+    # ------------------------------------------------------------ review extras
+
+    def _on_timeline_keyframes(self, points) -> None:
+        self._keyframes = sorted(p.as_tuple() for p in points)
+        self._update_keyframe_ui()
+
+    def _selected_clip_path(self) -> str | None:
+        item = self.outputs_list.currentItem()
+        if item is None or not os.path.isfile(item.text()):
+            QMessageBox.warning(self, "No clip selected",
+                                "Select a finished clip first.")
+            return None
+        return item.text()
+
+    def _run_review_task(self, fn, done_message) -> None:
+        worker = TaskWorker(fn)
+        worker.finished_result.connect(
+            lambda result: self.statusBar().showMessage(
+                done_message(result)))
+        worker.failed.connect(
+            lambda message: QMessageBox.warning(
+                self, "Could not finish", message))
+        worker.finished.connect(lambda: self._workers.remove(worker))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_save_thumbnail(self) -> None:
+        path = self._selected_clip_path()
+        if not path:
+            return
+        position = self.preview.position_s or None
+        self.statusBar().showMessage("Saving thumbnail…")
+        self._run_review_task(
+            lambda: thumbnail.generate_thumbnail(
+                path, time_sec=position),
+            lambda thumb: f"Thumbnail saved: {thumb}")
+
+    def _on_extract_audio(self) -> None:
+        path = self._selected_clip_path()
+        if not path:
+            return
+        self.statusBar().showMessage("Extracting audio…")
+        self._run_review_task(
+            lambda: audio_separation.extract_clip_audio(path),
+            lambda result: ("Audio extracted beside the clip: "
+                            + ", ".join(
+                                os.path.basename(v)
+                                for v in result.values() if v)))
+
+    # ------------------------------------------------------------ hotkey
+
+    def _on_hotkey_toggle(self, start: bool) -> None:
+        """Ctrl+Alt+M: toggle live monitoring when a live stream
+        is detected (or already monitoring)."""
+        if self._live_worker is not None:
+            if not start:
+                self._stop_live()
+            return
+        if start and self.live_button.isEnabled():
+            self._show_page(1)
+            self._on_live_toggle()
+        elif start:
+            self._hotkey_manager.set_toggle_state(False)
+            self.statusBar().showMessage(
+                "Detect a live stream first, then Ctrl+Alt+M "
+                "starts monitoring.")
 
     # ------------------------------------------------------------ misc
 
@@ -1539,7 +1886,13 @@ class MainWindow(QMainWindow):
 
     def _silent_update_checks(self) -> None:
         """One silent background check for yt-dlp and Cut2Clip
-        updates. Only pops up when a newer version is found."""
+        updates. Only pops up when a newer version is found —
+        and in the frozen (installed) app the yt-dlp half never
+        pops at all: the bundled yt-dlp cannot be updated on its
+        own, so that dialog could only repeat on every launch
+        until the next Cut2Clip release. The silent Cut2Clip
+        check still pops when a newer release exists, which is
+        the update that actually carries the new yt-dlp."""
         if not self.isVisible():
             return
         self._on_ytdlp_check(silent=True)
@@ -1718,6 +2071,22 @@ class MainWindow(QMainWindow):
             have = installed or "not installed"
             self.statusBar().showMessage(
                 f"yt-dlp {latest} is available (you have {have}).")
+            if silent and updates.is_frozen():
+                # Installed app: the bundled yt-dlp cannot be
+                # updated on its own, so a silent popup here can
+                # only repeat on every launch until the next
+                # Cut2Clip release — the loop this fixes. The
+                # silent Cut2Clip check pops instead when a newer
+                # release (carrying the new yt-dlp) exists, and a
+                # manual yt-dlp check still shows the dialog.
+                return
+            if silent and self._ytdlp_dismissed_version() == latest:
+                # The user already said "Later" to this exact
+                # version; do not pop it again on launch. The
+                # Update button and status line above still show
+                # it, a manual check still pops, and a newer
+                # yt-dlp than the dismissed one pops again.
+                return
             self._offer_ytdlp_update(latest, have)
         else:
             self._ytdlp_latest = None
@@ -1725,6 +2094,16 @@ class MainWindow(QMainWindow):
             if not silent:
                 self.statusBar().showMessage(
                     f"yt-dlp is up to date ({installed}).")
+
+    def _ytdlp_dismissed_version(self) -> str:
+        """The yt-dlp version whose update popup was dismissed
+        with "Later" ("" when none was)."""
+        return str(self.settings.value(_YTDLP_DISMISSED_KEY, "",
+                                       type=str) or "")
+
+    def _remember_ytdlp_dismissal(self, latest: str) -> None:
+        self.settings.setValue(_YTDLP_DISMISSED_KEY, latest)
+        self.settings.sync()
 
     def _offer_ytdlp_update(self, latest: str, installed: str) -> None:
         box = QMessageBox(self)
@@ -1736,6 +2115,11 @@ class MainWindow(QMainWindow):
         box.exec()
         if box.clickedButton() is update_btn:
             self._on_ytdlp_update()
+        else:
+            # "Later" (or closing the dialog): remember it for
+            # this version so the silent launch check does not
+            # pop the same dialog every time.
+            self._remember_ytdlp_dismissal(latest)
 
     def _on_ytdlp_update(self) -> None:
         if updates.update_method() == "release":
@@ -1779,6 +2163,10 @@ class MainWindow(QMainWindow):
         if ok:
             self._ytdlp_latest = None
             self.ytdlp_update_button.setEnabled(False)
+            # The dismissed version is installed now; forget the
+            # dismissal so a future version is judged fresh.
+            self.settings.remove(_YTDLP_DISMISSED_KEY)
+            self.settings.sync()
             new = updates.installed_ytdlp_version()
             self.statusBar().showMessage(
                 f"yt-dlp updated to {new}." if new else "yt-dlp updated.")
@@ -1804,8 +2192,15 @@ class MainWindow(QMainWindow):
         self.app_check_button.setEnabled(True)
         if result.get("error"):
             if not silent:
+                # A manual "Check for updates" must answer with a
+                # dialog, not only a status-bar line that is easy
+                # to miss. The silent launch check stays silent.
                 self.statusBar().showMessage(
                     "Could not check for updates (no network?).")
+                QMessageBox.warning(
+                    self, "Could not check for updates",
+                    "Cut2Clip could not check for updates. Check "
+                    "your internet connection and try again.")
             return
         if result.get("available"):
             version = result["version"]
@@ -1817,6 +2212,10 @@ class MainWindow(QMainWindow):
             self.app_version_label.setText(
                 f"Cut2Clip v{__version__} — up to date")
             self.statusBar().showMessage("Cut2Clip is up to date.")
+            QMessageBox.information(
+                self, "Cut2Clip is up to date",
+                f"You are running the latest version "
+                f"(v{__version__}).")
 
     def _offer_app_update(self, result: dict) -> None:
         notes = (result.get("notes") or "").strip()

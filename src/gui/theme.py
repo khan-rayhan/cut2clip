@@ -123,6 +123,10 @@ QPushButton#danger {
 }
 QPushButton#danger:hover { background: #9C1D31; border-color: #FFFFFF; }
 QPushButton#danger:pressed { background: #851829; border-color: #FFFFFF; }
+QPushButton#danger:disabled {
+    background: rgba(255, 255, 255, 0.75);
+    color: #6B5585;
+}
 QPushButton#secondary {
     background: #FFFFFF;
     border: 3px solid #E6E6FA;
@@ -251,16 +255,16 @@ QProgressBar::chunk {
 QSlider::groove:horizontal {
     background: #FFFFFF;
     border: 2px solid #FFFFFF;
-    height: 8px;
-    border-radius: 5px;
+    height: 10px;
+    border-radius: 6px;
 }
 QSlider::handle:horizontal {
     background: #C22E63;
     border: 3px solid #FFFFFF;
-    width: 16px;
-    height: 16px;
-    margin: -6px 0px;
-    border-radius: 11px;
+    width: 24px;
+    height: 24px;
+    margin: -9px 0px;
+    border-radius: 15px;
 }
 QScrollBar:vertical {
     background: transparent;
@@ -327,62 +331,10 @@ def _check_path() -> str:
     return _asset_path("check.png")
 
 
-def background_pixmap() -> QPixmap:
-    """The main-window background artwork, or a null pixmap if missing."""
-    path = _asset_path("background.jpg")
-    return QPixmap(path) if path else QPixmap()
-
-
 def logo_pixmap() -> QPixmap:
     """The header logo (rounded corners baked in), or null if missing."""
     path = _asset_path("logo.png")
     return QPixmap(path) if path else QPixmap()
-
-
-_BLURRED_CACHE: dict = {}
-
-
-def background_blurred_pixmap(radius: int = 14) -> QPixmap:
-    """A Gaussian-blurred copy of the background artwork.
-
-    This is the Liquid Glass backdrop: the main window draws the
-    blurred artwork behind each glass panel so the streaks turn
-    into a soft wash the text can sit on. Falls back to the sharp
-    artwork when PIL is unavailable.
-
-    Two speedups, neither visible: the blur runs at half
-    resolution (the pixmap is only ever cover-scaled as a soft
-    wash, and at half size it differs from the full-size blur
-    by 0.24/255 per channel on average, max 5/255), and the
-    result is cached — the artwork never changes at runtime,
-    so every window after the first reuses it instead of
-    re-blurring (~0.4 s each time)."""
-    path = _asset_path("background.jpg")
-    if not path:
-        return QPixmap()
-    key = (path, radius)
-    cached = _BLURRED_CACHE.get(key)
-    if cached is not None:
-        return cached
-    try:
-        import io
-
-        from PIL import Image, ImageFilter
-
-        image = Image.open(path).convert("RGB")
-        image = image.resize(
-            (max(1, image.width // 2), max(1, image.height // 2)),
-            Image.BILINEAR)
-        image = image.filter(
-            ImageFilter.GaussianBlur(max(1, radius // 2)))
-        buf = io.BytesIO()
-        image.save(buf, "PNG")
-        pix = QPixmap()
-        pix.loadFromData(buf.getvalue())
-        _BLURRED_CACHE[key] = pix
-        return pix
-    except Exception:
-        return QPixmap(path)
 
 
 def apply_theme(app) -> None:

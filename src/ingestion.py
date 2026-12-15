@@ -20,6 +20,12 @@ class IngestionError(Exception):
     """Raised when a URL cannot be probed (bad link, private, removed)."""
 
 
+class DownloadCancelled(Exception):
+    """Raised by a progress callback to cancel a download/clip job
+    cooperatively. Never wrapped into IngestionError, so callers
+    can tell a user cancel from a failure."""
+
+
 # Video files the app accepts for local upload (step 1 of the v2 flow).
 VIDEO_EXTENSIONS = frozenset(
     {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"})
@@ -395,6 +401,8 @@ def download_section(url: str, start: float, end: float,
     }
     try:
         _extract(url, opts, download=True)
+    except DownloadCancelled:
+        raise
     except Exception as exc:
         raise IngestionError(
             f"Could not download {start:.0f}-{end:.0f}s of {url!r}: {exc}"

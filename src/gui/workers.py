@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 import tempfile
 import traceback
 
@@ -61,10 +62,12 @@ class ClipsWorker(QThread):
     finished_windows = Signal(list)  # list[ClipWindow]
     failed = Signal(str)
 
-    def __init__(self, url: str, top_n: int = 5):
+    def __init__(self, url: str, top_n: int = 5,
+                 clip_len: float = highlights.CLIP_LEN):
         super().__init__()
         self.url = url
         self.top_n = top_n
+        self.clip_len = highlights.clamp_clip_len(clip_len)
 
     def run(self) -> None:
         try:
@@ -77,7 +80,7 @@ class ClipsWorker(QThread):
                     return
                 windows = highlights.audio_windows(
                     ingestion.local_path_from(self.url), info.duration,
-                    top_n=self.top_n)
+                    top_n=self.top_n, clip_len=self.clip_len)
                 self.finished_windows.emit(windows)
                 return
             info = ingestion.probe(self.url)
@@ -88,7 +91,7 @@ class ClipsWorker(QThread):
                 self.url, info.duration)
             windows = highlights.heatmap_windows(
                 info.heatmap, info.duration, top_n=self.top_n,
-                comment_points=comment_points)
+                clip_len=self.clip_len, comment_points=comment_points)
             if windows:
                 self.finished_windows.emit(windows)
                 return
@@ -99,10 +102,17 @@ class ClipsWorker(QThread):
                 iter(info.auto_caption_urls.values()), None)
             windows = highlights.combined_windows(
                 audio_url, caption_url, info.duration, top_n=self.top_n,
-                audio_headers=headers)
+                clip_len=self.clip_len, audio_headers=headers)
             self.finished_windows.emit(windows)
         except Exception as exc:
             self.failed.emit(str(exc))
+
+
+# Cooperative cancel: raised from progress callbacks, surfaces at
+# the next progress report (download hook, model download, encode
+# frames), never by killing a thread mid-write. Defined in
+# ingestion so download_section can re-raise it unwrapped.
+ClipCancelled = ingestion.DownloadCancelled
 
 
 class VodClipWorker(QThread):
@@ -113,6 +123,7 @@ class VodClipWorker(QThread):
     progress_pct = Signal(int, str)
     finished_file = Signal(str)  # output path
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, url: str, start: float, end: float,
                  out_path: str, model: str = "tiny",
@@ -147,9 +158,27 @@ class VodClipWorker(QThread):
         self.framing_zoom = framing_zoom
         self.framing_keyframes = framing_keyframes
         self.caption_custom = caption_custom
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        """Ask this clip to stop at its next progress report."""
+        self._cancel_event.set()
+
+    @property
+    def cancel_requested(self) -> bool:
+        return self._cancel_event.is_set()
+
+    def _check_cancelled(self) -> None:
+        if self._cancel_event.is_set():
+            raise ClipCancelled()
+
+    def _pipeline_progress(self, frac, label) -> None:
+        self._check_cancelled()
+        self.progress_pct.emit(int(round(8 + 92 * frac)), label)
 
     def run(self) -> None:
         try:
+            self._check_cancelled()
             self.progress.emit(
                 f"Downloading {self.window_start:.0f}-{self.window_end:.0f}s ...")
             # The download is the first 8% of the bar; yt-dlp's
@@ -158,6 +187,7 @@ class VodClipWorker(QThread):
             self.progress_pct.emit(0, "Downloading…")
 
             def _download_progress(frac, label):
+                self._check_cancelled()
                 if frac is None:
                     self.progress.emit(label)
                 else:
@@ -194,11 +224,16 @@ class VodClipWorker(QThread):
                              framing_keyframes=self.framing_keyframes,
                              caption_custom=self.caption_custom,
                              log=self.progress.emit,
-                             progress_cb=lambda frac, label: self.progress_pct.emit(
-                                 int(round(8 + 92 * frac)), label))
+                             progress_cb=self._pipeline_progress)
             finally:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
+            self._check_cancelled()
             self.finished_file.emit(self.out_path)
+        except ClipCancelled:
+            # No partial output is promoted by the pipeline, and a
+            # cancelled download leaves only the temp folder, which
+            # the finally above removed.
+            self.cancelled.emit()
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -218,10 +253,12 @@ class LiveWorker(QThread):
                  effects: list | None = None,
                  music_path: str | None = None,
                  music_volume: float = 0.25,
-                 caption_custom: dict | None = None):
+                 caption_custom: dict | None = None,
+                 clip_len: float = highlights.CLIP_LEN):
         super().__init__()
         self.url = url
         self.out_dir = out_dir
+        self.clip_len = highlights.clamp_clip_len(clip_len)
         self.z_threshold = z_threshold
         self.model = model
         self.caption_style = caption_style
@@ -248,7 +285,8 @@ class LiveWorker(QThread):
                 aspect=self.aspect, caption_language=self.caption_language,
                 effects=self.effects, music_path=self.music_path,
                 music_volume=self.music_volume,
-                caption_custom=self.caption_custom)
+                caption_custom=self.caption_custom,
+                clip_len=self.clip_len)
             self._monitor.run()
         except Exception:
             # The full traceback, not just str(exc): streamlink's
@@ -390,4 +428,24 @@ class AppDownloadWorker(QThread):
                 os.unlink(self.dest_path)
             except OSError:
                 pass
+            self.failed.emit(str(exc))
+
+
+class TaskWorker(QThread):
+    """Run one callable off the GUI thread (thumbnail extraction,
+    audio extraction). Emits its return value, or a failure."""
+
+    finished_result = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn, *args, **kwargs):
+        super().__init__()
+        self._fn = fn
+        self._args = args
+        self._kwargs = kwargs
+
+    def run(self) -> None:
+        try:
+            self.finished_result.emit(self._fn(*self._args, **self._kwargs))
+        except Exception as exc:
             self.failed.emit(str(exc))

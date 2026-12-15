@@ -6,7 +6,7 @@
 ; exe by cut2clip.spec, so the installer only copies files.
 ; Per-user install: no admin rights needed.
 
-#define AppVersion "1.0.5"
+#define AppVersion "1.0.6"
 
 [Setup]
 AppName=Cut2Clip
@@ -20,8 +20,13 @@ Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
+LanguageDetectionMethod=none
+ShowLanguageDialog=no
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\cut2clip.exe
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "..\dist\cut2clip.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -31,7 +36,7 @@ Name: "{group}\Cut2Clip"; Filename: "{app}\cut2clip.exe"
 Name: "{autodesktop}\Cut2Clip"; Filename: "{app}\cut2clip.exe"; Tasks: desktopicon
 
 [Tasks]
-Name: "desktopicon"; Description: "ডেস্কটপে শর্টকাট বানাও"; GroupDescription: "অতিরিক্ত:"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Run]
-Filename: "{app}\cut2clip.exe"; Description: "Cut2Clip চালাও"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\cut2clip.exe"; Description: "{cm:LaunchProgram,Cut2Clip}"; Flags: nowait postinstall skipifsilent

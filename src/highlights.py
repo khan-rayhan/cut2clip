@@ -6,7 +6,8 @@ Three ranked sources, tried in order:
 3. Transcript hook density from automatic captions, combined with (2).
 
 Every source ends in the same shape: ranked, non-overlapping
-40-second windows inside the video duration.
+windows of the chosen clip length (10-120s, default 40s)
+inside the video duration.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import math
 import re
 import subprocess
 import threading
+import urllib.parse
 import urllib.request
 
 import numpy as np
@@ -25,7 +27,24 @@ from .ingestion import HeatPoint
 from .performance import ffmpeg_timeout
 
 CLIP_LEN = 40.0
+MIN_CLIP_LEN = 10.0
+MAX_CLIP_LEN = 120.0
 SAMPLE_RATE = 16000
+# A json3 caption track for a long video is a few MB; anything far
+# past this is not a caption track and must not be read into memory.
+MAX_TRANSCRIPT_BYTES = 16 * 1024 * 1024
+
+
+def clamp_clip_len(value) -> float:
+    """A chosen clip length inside 10-120s; junk means the 40s
+    default every existing caller expects."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return CLIP_LEN
+    if seconds != seconds:  # NaN
+        return CLIP_LEN
+    return max(MIN_CLIP_LEN, min(MAX_CLIP_LEN, seconds))
 
 # Weight of the comment signal when it is combined with the heatmap.
 COMMENT_WEIGHT = 0.4
@@ -274,9 +293,22 @@ def audio_windows(audio_path: str, duration: float,
 
 
 def fetch_transcript_events(caption_url: str) -> list[tuple[float, str]]:
-    """Download a json3 caption track. Returns (start_seconds, text)."""
+    """Download a json3 caption track. Returns (start_seconds, text).
+
+    ECC Minor (2026-12-16): the URL comes from yt-dlp metadata, so
+    only https is fetched (never file:// or plain http), and the
+    body is size-capped instead of read unbounded into memory.
+    Raises ValueError for a refused URL or an oversized body; the
+    caller already falls back to audio-only scoring on failure."""
+    parsed = urllib.parse.urlparse(caption_url or "")
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError(f"Refusing non-https caption URL: {caption_url!r}")
     with urllib.request.urlopen(caption_url, timeout=30) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+        body = resp.read(MAX_TRANSCRIPT_BYTES + 1)
+    if len(body) > MAX_TRANSCRIPT_BYTES:
+        raise ValueError(
+            f"Caption track too large (over {MAX_TRANSCRIPT_BYTES} bytes)")
+    data = json.loads(body.decode("utf-8"))
     events: list[tuple[float, str]] = []
     for ev in data.get("events", []):
         if "segs" not in ev:

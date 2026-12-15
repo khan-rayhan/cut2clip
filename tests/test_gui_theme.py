@@ -118,44 +118,18 @@ def test_check_asset_exists():
             / "src" / "gui" / "check.png").is_file()
 
 
-def test_background_asset_exists():
+def test_dead_background_artwork_is_gone():
+    """ECC Minor: the Claymorphism window paints its own cream
+    page, so the old background artwork and its loaders were
+    dead weight (288 KB shipped in every installer)."""
     from pathlib import Path
 
-    assert (Path(__file__).resolve().parent.parent
-            / "src" / "gui" / "background.jpg").is_file()
-
-
-def test_background_blurred_pixmap_loads():
-    from src.gui.theme import background_blurred_pixmap
-
-    _app()  # QPixmap needs a QApplication
-    pix = background_blurred_pixmap()
-    assert not pix.isNull()
-    assert pix.width() > 0 and pix.height() > 0
-
-
-def test_background_blurred_pixmap_is_cached():
-    """The blur (~0.4 s at full size) runs once: a second call
-    returns the same pixmap instead of re-blurring."""
     from src.gui import theme
-    from src.gui.theme import background_blurred_pixmap
 
-    _app()
-    theme._BLURRED_CACHE.clear()
-    first = background_blurred_pixmap()
-    second = background_blurred_pixmap()
-    assert not first.isNull()
-    assert second is first
-    assert background_blurred_pixmap(radius=20) is not first
-
-
-def test_background_pixmap_loads():
-    from src.gui.theme import background_pixmap
-
-    _app()  # QPixmap needs a QApplication
-    pix = background_pixmap()
-    assert not pix.isNull()
-    assert pix.width() > 0 and pix.height() > 0
+    assert not (Path(__file__).resolve().parent.parent
+                / "src" / "gui" / "background.jpg").exists()
+    assert not hasattr(theme, "background_pixmap")
+    assert not hasattr(theme, "background_blurred_pixmap")
 
 
 def test_main_window_builds_with_theme(tmp_path):

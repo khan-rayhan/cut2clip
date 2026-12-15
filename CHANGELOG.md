@@ -2,11 +2,51 @@
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-16
+
+### Added
+- Clip length choice: Settings has a "Clip length" control,
+  10-120 seconds (40 by default, remembered). It sets the
+  highlight-window size for pre-recorded videos and the live
+  clip size (centred on the chat spike; the live ring buffer
+  now retains enough footage for a 120-second clip). The CLI
+  takes the same choice as `--duration` on `clips` and `live`.
+- Cancel button for a pre-recorded batch: queued clips are
+  dropped and the clip being made stops at its next progress
+  step. Finished clips stay, and the summary counts what was
+  saved, failed and cancelled.
+- Presets in Settings: platform starting points (YouTube
+  Shorts, Twitter / X, Instagram Reels, TikTok) plus built-in
+  and your own saved presets. Applying one sets performance,
+  captions, effects, aspect, device, music volume and clip
+  length; "Save preset" stores the current settings under a
+  name. User presets are JSON files in the config folder.
+- Review extras: a visual keyframe timeline (Ctrl+click to
+  add, drag to move, Delete to remove) synced with the
+  existing keyframe list, a "Save thumbnail" button that
+  writes a frame from the selected clip into a `_thumbnails`
+  folder beside it, and an "Extract audio" button that writes
+  full, voice-leaning and music-leaning audio tracks beside
+  the clip (a frequency split, not AI source separation).
+- Ctrl+Alt+M toggles live monitoring from anywhere in the app
+  once a live stream is detected.
+- A `batch` CLI command processes several local files one at a
+  time through the batch queue; one failure does not stop the
+  rest.
+- A manual "Check for updates" now answers with a dialog: it
+  says when Cut2Clip is already up to date, and warns when the
+  check could not reach the network, instead of only leaving a
+  status-bar line that is easy to miss. The quiet check after
+  launch stays silent in both cases.
+
 ### Changed
-- Documentation wording pass (2026-12-15): README introduction
-  rewritten in plainer language and the repository description
-  shortened, with repository topics added. No code, feature, or
-  UI changes.
+- Documentation wording pass (2026-12-15): the README
+  introduction was rewritten in plainer language. No code,
+  feature, or UI changes in that pass.
+- Bundled yt-dlp updated to 2026.12.12 (the dependency floor in
+  `requirements.txt` and `pyproject.toml` is now
+  `yt-dlp>=2026.12.12`), so the installed app ships the current
+  downloader instead of 2026.11.23.
 - New Claymorphism look for the whole app (chosen by Rayhan from
   eight UI previews, finalised 2026-12-13): puffy pastel panels
   — peach Source, baby-blue Style/Settings, mint Review/Device
@@ -26,6 +66,36 @@
   then press Detect.") until highlight windows are found.
 
 ### Fixed
+- The seven modules from the uploaded 100-file zip
+  (`audio_separation`, `batch_queue`, `hotkeys`,
+  `keyframe_editor`, `platform_presets`, `presets`,
+  `thumbnail`) were unwired and four of them could not even
+  import. They are fixed and wired in as the presets, review
+  extras, hotkey and batch features above. That zip's
+  ingestion regression (downloads dropped to 720p with
+  `skip_download` set, which broke pre-recorded downloads)
+  was not taken: downloads stay 1080p, guarded by a test.
+- The Windows installer is English throughout: the desktop-
+  shortcut task and the launch checkbox were in Bangla; they
+  now use Inno Setup's built-in English messages, and the
+  installer language is pinned to English with no language
+  detection or picker.
+- Accessibility and safety pass (ECC Minor): every interactive
+  control has an accessible name, slider handles are 24px
+  targets, the unused background artwork (288 KB) is no
+  longer shipped, dependencies have upper version caps
+  (yt-dlp stays uncapped so extractor fixes can land), and
+  caption-track downloads are https-only with a 16 MB size
+  cap instead of an unbounded read of a metadata URL.
+- The yt-dlp update popup no longer repeats on every launch in
+  the installed app. The bundled yt-dlp cannot be updated on
+  its own, so the quiet launch check no longer pops that dialog
+  there at all — the quiet Cut2Clip check still pops when a
+  newer release (carrying the new yt-dlp) exists, and a manual
+  yt-dlp check still shows the dialog. When running from
+  source, choosing "Later" is now remembered for that yt-dlp
+  version, so the same version is not offered again on launch;
+  a newer yt-dlp, or a manual check, offers it again.
 - Keyboard focus is now visible on buttons and lists (2px plum
   focus ring), and disabled/placeholder text contrast was raised
   from 2.85:1 to at least 4.5:1.

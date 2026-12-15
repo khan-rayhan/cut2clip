@@ -164,10 +164,13 @@ class ClipPreview(QWidget):
         self._strip_label.setText("No preview yet — select a finished clip.")
 
         self._play_button = QPushButton("Play")
+        self._play_button.setAccessibleName("Play or pause preview")
         self._play_button.setObjectName("secondary")
         self._play_button.setEnabled(False)
         self._play_button.clicked.connect(self._on_play_toggle)
         self._seek = QSlider(Qt.Orientation.Horizontal)
+        self._seek.setAccessibleName("Preview seek bar")
+        self._seek.setMinimumHeight(28)
         self._seek.setRange(0, 0)
         self._seek.setEnabled(False)
         self._seek.sliderMoved.connect(self._on_seek)

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-SPEC = Path(__file__).resolve().parent.parent / "cut2clip.spec"
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = ROOT / "cut2clip.spec"
 
 
 def test_spec_collects_chat_downloader():
@@ -28,3 +29,49 @@ def test_chat_downloader_data_file_is_collectable():
     from PyInstaller.utils.hooks import collect_data_files
     files = collect_data_files("chat_downloader")
     assert any(src.endswith("custom_formats.json") for src, _dest in files)
+
+
+def test_version_consistent_everywhere():
+    """Release guard: src/__init__.py, pyproject.toml and the
+    Inno Setup installer must all carry the same version, or the
+    installer filename and the in-app update check disagree."""
+    from src import __version__
+
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'^version = "([^"]+)"', pyproject, re.MULTILINE)
+    assert match is not None and match.group(1) == __version__
+    installer = (ROOT / "packaging" / "installer.iss").read_text(
+        encoding="utf-8-sig")
+    match = re.search(r'#define AppVersion "([^"]+)"', installer)
+    assert match is not None and match.group(1) == __version__
+
+
+def test_ytdlp_floor_consistent():
+    """requirements.txt and pyproject.toml pin the same yt-dlp
+    floor, and the installed yt-dlp satisfies it (the bundled
+    copy is what the frozen app ships)."""
+    from src import updates
+
+    floors = []
+    for name in ("requirements.txt", "pyproject.toml"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        match = re.search(r"yt-dlp>=([0-9.]+)", text)
+        assert match is not None, name
+        floors.append(match.group(1))
+    assert floors[0] == floors[1]
+    installed = updates.installed_ytdlp_version()
+    assert installed is not None
+    assert updates.compare_versions(installed, floors[0]) >= 0
+
+
+def test_installer_is_english_only():
+    """The installer UI is English: no Bangla strings anywhere in
+    the Inno Setup script, and the language is pinned to the
+    built-in English messages with no detection/dialog."""
+    text = (ROOT / "packaging" / "installer.iss").read_text(
+        encoding="utf-8-sig")
+    assert not re.search(r"[ঀ-৿]", text)
+    assert 'Name: "english"; MessagesFile: "compiler:Default.isl"' in text
+    assert "LanguageDetectionMethod=none" in text
+    assert "{cm:CreateDesktopIcon}" in text
+    assert "{cm:LaunchProgram,Cut2Clip}" in text

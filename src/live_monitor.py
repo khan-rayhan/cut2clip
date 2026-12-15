@@ -1,7 +1,7 @@
 """Live monitor: ties the chat spike detector to the ring buffer.
 
 Watches one live stream. On a chat spike at time ``t`` it queues a
-40-second clip covering ``[t-20s, t+20s]``. The second half of that
+clip of the chosen length (10-120s, default 40s) centred on ``t``. The second half of that
 window does not exist yet at trigger time, so the clip is cut once
 the buffer covers it (about 25 seconds later), in a worker thread,
 while monitoring continues. One failed clip never stops the run.
@@ -23,6 +23,7 @@ import shutil
 import threading
 import time
 
+from .highlights import clamp_clip_len
 from .live_chat import ChatVelocity, LiveChatError, iter_live_chat
 from .ring_buffer import RingBuffer, RingBufferError, resolve_stream_url
 
@@ -53,7 +54,8 @@ class LiveMonitor:
                  effects: list | None = None,
                  music_path: str | None = None,
                  music_volume: float = 0.25,
-                 caption_custom: dict | None = None):
+                 caption_custom: dict | None = None,
+                 clip_len: float = CLIP_LEN):
         self.url = url
         self.out_dir = out_dir
         self.velocity = ChatVelocity(z_threshold=z_threshold)
@@ -70,6 +72,7 @@ class LiveMonitor:
         self.music_path = music_path
         self.music_volume = music_volume
         self.caption_custom = caption_custom
+        self.clip_len = clamp_clip_len(clip_len)
         self._process_fn = process_fn   # tests inject a fake; default process_clip
         self._raw_dir = os.path.join(out_dir, "_raw")
         self._dry_run = False
@@ -84,6 +87,14 @@ class LiveMonitor:
         self._to_process: queue.Queue = queue.Queue()
         self.clips_saved: list[str] = []
         self.spikes_seen = 0
+
+    def _keep_segments(self) -> int:
+        """10s segments to retain: the whole clip window plus the
+        settle wait and slack, so a 120s clip is still buffered
+        when it is cut (the old fixed 80s was not)."""
+        import math
+
+        return max(8, math.ceil((self.clip_len + SETTLE_S + 20) / 10))
 
     def stop(self, abort_processing: bool = False) -> None:
         """Stop monitoring. Queued clips still finish processing unless
@@ -132,8 +143,9 @@ class LiveMonitor:
                     "time": time.strftime("%H:%M:%S")})
         if self._dry_run:
             return
-        start = now - LEAD
-        end = now + (CLIP_LEN - LEAD)
+        lead = self.clip_len / 2.0
+        start = now - lead
+        end = now + lead
         stamp = time.strftime("%Hh%Mm%Ss", time.localtime(now))
         out_path = os.path.join(
             self.out_dir, f"live-{stamp}_{count}msgs.mp4")
@@ -281,7 +293,8 @@ class LiveMonitor:
             return True
         try:
             source = stream_source or resolve_stream_url(self.url)
-            self.buffer = RingBuffer(source, self.segment_dir)
+            self.buffer = RingBuffer(source, self.segment_dir,
+                                     keep_segments=self._keep_segments())
             self.buffer.start()
             self._recorder_started = time.time()
         except Exception as exc:
@@ -302,7 +315,8 @@ class LiveMonitor:
         os.makedirs(self.out_dir, exist_ok=True)
         self._dry_run = dry_run
         source = stream_source or resolve_stream_url(self.url)
-        self.buffer = RingBuffer(source, self.segment_dir)
+        self.buffer = RingBuffer(source, self.segment_dir,
+                                     keep_segments=self._keep_segments())
         self.buffer.start()
         self._recorder_started = time.time()
         if chat_iter is None:

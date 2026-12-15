@@ -4,25 +4,25 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cut2clip"
-version = "1.0.5"
-description = "Desktop app that turns video and live stream URLs into 40-second vertical Shorts/Reels."
+version = "1.0.6"
+description = "Desktop app that turns video and live stream URLs into vertical Shorts/Reels (10-120 seconds, 40 by default)."
 requires-python = ">=3.10"
 dependencies = [
-    "yt-dlp>=2026.1.1",
-    "numpy>=1.26",
-    "streamlink>=8.0",
-    "chat-downloader>=0.2.0",
-    "faster-whisper>=1.0",
+    "yt-dlp>=2026.12.12",
+    "numpy>=1.26,<3",
+    "streamlink>=8.0,<9",
+    "chat-downloader>=0.2.0,<0.3",
+    "faster-whisper>=1.0,<2",
     "av>=11,<14",  # faster-whisper 1.2.1 needs av.open(metadata_errors=...), gone in av 14+
-    "mediapipe>=1.2",
-    "opencv-python-headless>=4.8",
-    "onnxruntime>=1.17",
-    "PySide6>=6.6",
+    "mediapipe>=1.2,<2",
+    "opencv-python-headless>=4.8,<6",
+    "onnxruntime>=1.17,<2",
+    "PySide6>=6.6,<7",
 ]
 
 [project.optional-dependencies]
-gui = ["PySide6>=6.7"]
-dev = ["pytest>=8.0"]
+gui = ["PySide6>=6.7,<7"]
+dev = ["pytest>=8.0,<10"]
 
 [tool.setuptools.packages.find]
 include = ["src*"]

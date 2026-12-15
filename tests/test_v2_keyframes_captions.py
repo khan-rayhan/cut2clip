@@ -58,6 +58,10 @@ class _CapturingWorker(QThread):
     progress_pct = Signal(int, str)
     finished_file = Signal(str)
     failed = Signal(str)
+    cancelled = Signal()
+
+    def cancel(self):
+        self.cancelled.emit()
     created = []
 
     def __init__(self, url, start, end, out_path, model="tiny",

@@ -223,6 +223,10 @@ def test_auto_top3_processes_first_three_windows(app, tmp_path):
         progress_pct = Signal(int, str)
         finished_file = Signal(str)
         failed = Signal(str)
+        cancelled = Signal()
+
+        def cancel(self):
+            self.cancelled.emit()
         created = []
 
         def __init__(self, url, start, end, out_path, model="tiny",
@@ -310,7 +314,8 @@ def test_clips_worker_uses_audio_transcript_fallback_without_heatmap(app):
     assert "error" not in received
     fallback.assert_called_once_with(
         "https://example.invalid/audio", fake.auto_caption_urls["en"],
-        180.0, top_n=5, audio_headers={"User-Agent": "test"})
+        180.0, top_n=5, clip_len=40.0,
+            audio_headers={"User-Agent": "test"})
 
 
 def test_existing_clip_output_is_not_overwritten(tmp_path):
@@ -394,26 +399,120 @@ def test_app_check_result_available(app):
     window = MainWindow(settings_org="ShortsAppTest", settings_app="TestAppNew")
     with mock.patch("src.gui.main_window.QMessageBox"):
         window._on_app_check_result(
-            {"available": True, "version": "1.0.6", "tag": "v1.0.6",
+            {"available": True, "version": "1.0.7", "tag": "v1.0.7",
              "notes": "New stuff.", "assets": {}})
-    assert "1.0.6" in window.app_version_label.text()
+    assert "1.0.7" in window.app_version_label.text()
     assert "available" in window.statusBar().currentMessage()
     window.close()
 
 
 def test_app_check_result_up_to_date(app):
+    """Manual check, up to date: status line AND a dialog, so the
+    answer cannot be missed."""
     window = MainWindow(settings_org="ShortsAppTest", settings_app="TestAppOk")
-    window._on_app_check_result(
-        {"available": False, "version": "1.0.5", "tag": "v1.0.5",
-         "notes": "", "assets": {}})
+    with mock.patch("src.gui.main_window.QMessageBox") as box_cls:
+        window._on_app_check_result(
+            {"available": False, "version": "1.0.6", "tag": "v1.0.6",
+             "notes": "", "assets": {}})
     assert "up to date" in window.statusBar().currentMessage()
+    box_cls.information.assert_called_once()
+    assert "up to date" in box_cls.information.call_args.args[1]
     window.close()
 
 
 def test_app_check_result_error(app):
+    """Manual check, network error: status line AND a warning
+    dialog."""
     window = MainWindow(settings_org="ShortsAppTest", settings_app="TestAppErr")
-    window._on_app_check_result({"error": "boom"})
+    with mock.patch("src.gui.main_window.QMessageBox") as box_cls:
+        window._on_app_check_result({"error": "boom"})
     assert "Could not check" in window.statusBar().currentMessage()
+    box_cls.warning.assert_called_once()
+    assert "Could not check" in box_cls.warning.call_args.args[1]
+    window.close()
+
+
+def test_app_check_result_silent_stays_silent(app):
+    """The silent launch check never dialogs on up-to-date or
+    network error — only a newer release pops."""
+    window = MainWindow(settings_org="ShortsAppTest",
+                        settings_app="TestAppSilent")
+    with mock.patch("src.gui.main_window.QMessageBox") as box_cls:
+        window._on_app_check_result(
+            {"available": False, "version": "1.0.6", "tag": "v1.0.6",
+             "notes": "", "assets": {}}, silent=True)
+        window._on_app_check_result({"error": "boom"}, silent=True)
+    box_cls.assert_not_called()
+    box_cls.information.assert_not_called()
+    box_cls.warning.assert_not_called()
+    window.close()
+
+
+def test_ytdlp_silent_check_frozen_never_pops(app):
+    """Regression (popup loop): in the frozen/installed app the
+    silent launch check must not pop the yt-dlp dialog — the
+    bundled yt-dlp cannot be updated on its own, so it repeated
+    on every launch. The Update button/status still show it,
+    and a manual check still pops."""
+    from PySide6.QtCore import QSettings
+
+    QSettings("ShortsAppTest", "TestYtFrozenSilent").clear()
+    window = MainWindow(settings_org="ShortsAppTest",
+                        settings_app="TestYtFrozenSilent")
+    result = {"installed": "2026.11.23", "latest": "2026.12.12"}
+    with mock.patch("src.updates.is_frozen", return_value=True), \
+         mock.patch("src.gui.main_window.QMessageBox") as box_cls:
+        window._on_ytdlp_check_result(result, silent=True)
+        box_cls.assert_not_called()
+        assert window.ytdlp_update_button.isEnabled()
+        assert "2026.12.12" in window.statusBar().currentMessage()
+        # Manual check in the same frozen app still offers it.
+        window._on_ytdlp_check_result(result, silent=False)
+        box_cls.assert_called_once()
+    window.close()
+
+
+def test_ytdlp_dismissal_remembered_per_version(app):
+    """Source run: "Later" is remembered for that yt-dlp version
+    in QSettings, so the silent check does not pop it again; a
+    newer version pops again, and a manual check always pops."""
+    from PySide6.QtCore import QSettings
+
+    QSettings("ShortsAppTest", "TestYtDismiss").clear()
+    window = MainWindow(settings_org="ShortsAppTest",
+                        settings_app="TestYtDismiss")
+    with mock.patch("src.updates.is_frozen", return_value=False), \
+         mock.patch("src.gui.main_window.QMessageBox") as box_cls:
+        box = box_cls.return_value
+        update_btn, later_btn = mock.Mock(), mock.Mock()
+        box.addButton.side_effect = [update_btn, later_btn]
+        box.clickedButton.return_value = later_btn
+        # First silent check pops; user picks Later.
+        window._on_ytdlp_check_result(
+            {"installed": "2026.11.23", "latest": "2026.12.12"},
+            silent=True)
+        box_cls.assert_called_once()
+        assert window._ytdlp_dismissed_version() == "2026.12.12"
+        # Same version, next launch: no popup.
+        box_cls.reset_mock()
+        window._on_ytdlp_check_result(
+            {"installed": "2026.11.23", "latest": "2026.12.12"},
+            silent=True)
+        box_cls.assert_not_called()
+        assert window.ytdlp_update_button.isEnabled()
+        # A manual check for the dismissed version still pops.
+        box.addButton.side_effect = [update_btn, later_btn]
+        window._on_ytdlp_check_result(
+            {"installed": "2026.11.23", "latest": "2026.12.12"},
+            silent=False)
+        box_cls.assert_called_once()
+        # A newer yt-dlp than the dismissed one pops silently.
+        box_cls.reset_mock()
+        box.addButton.side_effect = [update_btn, later_btn]
+        window._on_ytdlp_check_result(
+            {"installed": "2026.11.23", "latest": "2027.01.01"},
+            silent=True)
+        box_cls.assert_called_once()
     window.close()
 
 

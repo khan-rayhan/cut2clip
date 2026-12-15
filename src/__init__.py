@@ -1,3 +1,3 @@
-"""Cut2Clip: 40-second vertical Shorts/Reels from pre-recorded and live URLs."""
+"""Cut2Clip: vertical Shorts/Reels (10-120s, 40s by default) from URLs."""
 
-__version__ = "1.0.5"
+__version__ = "1.0.6"

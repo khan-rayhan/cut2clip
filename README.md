@@ -2,15 +2,15 @@
 
 Cut2Clip is a free, open-source desktop app for Windows (macOS
 second). Give it a video or live stream URL and it makes
-ready-to-post 40-second vertical Shorts and Reels (9:16, 1080x1920,
-H.264/AAC, MP4).
+ready-to-post vertical Shorts and Reels, 10-120 seconds long
+(40 by default; 9:16, 1080x1920, H.264/AAC, MP4).
 
 For recorded videos, it finds the best moments from YouTube's Most
 Replayed heatmap. Moments that lots of viewers commented on with a
 timestamp ("1:23", "1:02:03") count extra, and when there is no
 heatmap it falls back to audio energy and the transcript. For live
-streams, it watches the chat and cuts a 40-second clip around every
-spike. Each clip keeps the speaker in frame (MediaPipe and YOLOv8,
+streams, it watches the chat and cuts a clip of the chosen
+length around every spike. Each clip keeps the speaker in frame (MediaPipe and YOLOv8,
 smoothed so the camera doesn't jump) and gets word-by-word captions
 from faster-whisper, in Hormozi, TikTok, karaoke or neon style.
 Everything runs locally on your PC. No cloud, no watermark, no
@@ -20,6 +20,7 @@ Install it, paste a link, and your clips are ready. Built with the
 GSD workflow — see `.planning/`.
 
 ## Status
+- **v1.0.6** (2026-12-16) — Claymorphism look, clip length choice (10-120s, 40 by default), batch Cancel, platform and saved presets, keyframe timeline, thumbnail and audio extraction in Review, Ctrl+Alt+M live toggle, bundled yt-dlp 2026.12.12, the yt-dlp popup no longer repeats on every launch, and update/installer hardening (see CHANGELOG).
 - **v1.0.5** (2026-12-12) — Full v2: local file upload, aspect ratio (9:16/1:1/16:9) and caption language choice, in-app review with preview, reframing keyframes and Shift/Zoom re-render, cinematic effects and background music with ducking, full caption customisation, Enter-to-Detect; plus per-run "Save to…", yt-dlp and Cut2Clip self-update checks, Device & GPU visibility, download progress for the Whisper model and yt-dlp updates, and faster startup (see CHANGELOG).
 - **v1.0.4** (2026-11-24) — Header logo (text-only wordmark with a real-text tagline), live-chat packaging fix, download progress with megabytes, and recorder error reporting (see CHANGELOG).
 - **Phase 1 done**: ingestion plus highlight detection.
@@ -59,7 +60,7 @@ Run `python -m src.doctor` at any time to check Python packages, FFmpeg/ffprobe,
 ```bash
 .venv/bin/python -m src.gui_main
 ```
-Paste a YouTube pre-recorded video URL, press Detect. Cut2Clip reads the Most Replayed heatmap when available, boosts it with timestamped comment spikes, and falls back to streamed audio-energy plus available caption transcript signals when the heatmap is absent. It then shows ranked 40-second highlight windows. Tick the ones you want and press Process Selected, or press Auto-Clip Top 3. Each selected segment is downloaded separately, transcribed locally with Whisper, automatically reframed to 9:16, captioned, and exported as MP4. The original source is preserved, and previous exports are not silently overwritten. A live stream shows the monitor tab — Start monitoring
+Paste a YouTube pre-recorded video URL, press Detect. Cut2Clip reads the Most Replayed heatmap when available, boosts it with timestamped comment spikes, and falls back to streamed audio-energy plus available caption transcript signals when the heatmap is absent. It then shows ranked highlight windows of the chosen clip length. Tick the ones you want and press Process Selected, or press Auto-Clip Top 3. Each selected segment is downloaded separately, transcribed locally with Whisper, automatically reframed to 9:16, captioned, and exported as MP4. The original source is preserved, and previous exports are not silently overwritten. A live stream shows the monitor tab — Start monitoring
 and clips appear as chat spikes. Settings (output folder, Whisper model, performance mode, caption style, device, Z threshold) are remembered between runs.
 
 Pre-recorded ranking uses YouTube's Most Replayed heatmap boosted
@@ -75,7 +76,7 @@ alone is used.
 # Show metadata for a URL (pre-recorded vs live, heatmap, captions)
 .venv/bin/python -m src.cli probe "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
-# Ranked 40-second highlight windows (heatmap + comment spikes, else audio + transcript fallback;
+# Ranked highlight windows (heatmap + comment spikes, else audio + transcript fallback;
 # the audio is streamed and scored in memory, never saved)
 .venv/bin/python -m src.cli clips "https://www.youtube.com/watch?v=dQw4w9WgXcQ" -n 3
 
