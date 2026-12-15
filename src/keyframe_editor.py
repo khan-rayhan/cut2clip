@@ -26,7 +26,7 @@ from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient,
                            QPainter, QPen)
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QGridLayout,
                                QHBoxLayout, QLabel, QListWidget,
-                               QPushButton, QSlider, QSpinBox,
+                               QPushButton, QSizePolicy, QSlider, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from .keyframes import (EASING_LABELS, EASING_MODES, clamp_easing,
@@ -223,7 +223,7 @@ class _LivePreviewCanvas(QWidget):
         self.framing = (0.0, 0.0, 1.0)  # x, y, zoom
         self.aspect = 9.0 / 16.0
         self.time = 0.0
-        self.setMinimumSize(220, 300)
+        self.setMinimumSize(264, 372)
         self.setAccessibleName("Keyframe live preview")
         self.setAccessibleDescription(
             "Clip frame with the current framing crop outlined; "
@@ -246,14 +246,14 @@ class _LivePreviewCanvas(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        painter.setBrush(QColor(74, 44, 109))
+        painter.setBrush(QColor(237, 233, 250))  # lilac clay panel
         painter.setPen(QPen(QColor(255, 255, 255), 3))
         painter.drawRoundedRect(2, 2, w - 4, h - 4, 16, 16)
         # Source frame area: 16:9-ish box centred in the panel.
-        margin = 12
+        margin = 14
         box_w = w - 2 * margin
         box_h = int(box_w * 9 / 16)
-        box = QRectF(margin, 34, box_w, box_h)
+        box = QRectF(margin, 42, box_w, box_h)
         painter.save()
         painter.setClipRect(box)
         if self.has_frame:
@@ -304,8 +304,8 @@ class _LivePreviewCanvas(QWidget):
         painter.drawLine(int(cx), int(cy - 8), int(cx), int(cy + 8))
         painter.restore()
         # Output preview: the cropped region itself, large.
-        out_top = int(box.bottom()) + 34
-        out_h = max(60, h - out_top - 44)
+        out_top = int(box.bottom()) + 38
+        out_h = max(60, h - out_top - 52)
         out_w = min(box_w, int(out_h * self.aspect))
         out_h = int(out_w / self.aspect)
         out = QRectF((w - out_w) / 2, out_top, out_w, out_h)
@@ -323,17 +323,17 @@ class _LivePreviewCanvas(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(255, 255, 255), 2))
         painter.drawRoundedRect(out, 10, 10)
-        painter.setPen(QColor(255, 247, 239))
+        painter.setPen(QColor(74, 44, 109))
         painter.setFont(QFont("Nunito", 9, QFont.Weight.Bold))
         painter.drawText(margin, int(box.bottom()) + 8, box_w, 18,
                          Qt.AlignmentFlag.AlignCenter, "Output")
-        painter.setPen(QColor(255, 247, 239))
+        painter.setPen(QColor(74, 44, 109))
         painter.setFont(QFont("Nunito", 10, QFont.Weight.Bold))
-        painter.drawText(margin, 8, box_w, 20,
+        painter.drawText(margin, 12, box_w, 22,
                          Qt.AlignmentFlag.AlignCenter,
                          f"Live preview  {self.time:.1f}s")
         painter.setFont(QFont("Nunito", 9))
-        painter.drawText(margin, h - 40, box_w, 36,
+        painter.drawText(margin, h - 46, box_w, 40,
                          Qt.AlignmentFlag.AlignCenter
                          | Qt.TextFlag.TextWordWrap,
                          f"X {x:+.0%}   Y {y:+.0%}   Zoom {zoom:.0%}"
@@ -353,7 +353,8 @@ def _spin(minimum, maximum, value, suffix, name, step=1.0,
     if decimals:
         spin.setDecimals(decimals)
     spin.setSuffix(suffix)
-    spin.setMinimumHeight(32)
+    spin.setMinimumHeight(36)
+    spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
     spin.setAccessibleName(name)
     return spin
 
@@ -387,20 +388,24 @@ class TimelineWidget(QWidget):
         self.default_hold = 0.0
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Keyframe editor")
+        self.setMinimumSize(720, 548)
 
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(10)
+        outer.setContentsMargins(2, 2, 2, 2)
+        outer.setSpacing(14)
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(10)
         outer.addLayout(layout, 1)
-        title = QLabel("Keyframe editor — framing moves between "
-                       "keyframes (Ctrl+click timeline to add, "
-                       "drag to move):")
-        title.setObjectName("option")
-        title.setWordWrap(True)
+        title = QLabel("Keyframe editor")
+        title.setObjectName("section")
         layout.addWidget(title)
+        hint = QLabel("Framing moves between keyframes. "
+                      "Ctrl+click the timeline to add one, "
+                      "drag a dot to move it.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         self._canvas = _TimelineCanvas(self)
         self._canvas.pressed.connect(self._on_pressed)
         self._canvas.dragged.connect(self._on_dragged)
@@ -413,8 +418,12 @@ class TimelineWidget(QWidget):
         self.keyframe_list.setAccessibleDescription(
             "Select a keyframe to edit its time, X, Y, zoom, "
             "easing mode and hold duration.")
-        self.keyframe_list.setMinimumHeight(76)
-        self.keyframe_list.setMaximumHeight(168)
+        self.keyframe_list.setMinimumHeight(64)
+        self.keyframe_list.setMaximumHeight(104)
+        self.keyframe_list.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.keyframe_list.setUniformItemSizes(True)
+        self.keyframe_list.setAlternatingRowColors(False)
         self.keyframe_list.currentRowChanged.connect(
             self._on_list_row)
         layout.addWidget(self.keyframe_list)
@@ -422,7 +431,10 @@ class TimelineWidget(QWidget):
         # Detail / customization controls for the selected (or
         # next) keyframe.
         grid = QGridLayout()
-        grid.setSpacing(6)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+        for col in range(3):
+            grid.setColumnStretch(col, 1)
         self.time_spin = _spin(0, self._max_time, 0, "s",
                                "Keyframe time in seconds",
                                step=0.1, decimals=1)
@@ -436,7 +448,7 @@ class TimelineWidget(QWidget):
                                "Keyframe hold duration in seconds",
                                step=0.1, decimals=1)
         self.mode_combo = QComboBox()
-        self.mode_combo.setMinimumHeight(32)
+        self.mode_combo.setMinimumHeight(36)
         self.mode_combo.setAccessibleName("Keyframe easing mode")
         for mode in EASING_MODES:
             self.mode_combo.addItem(EASING_LABELS[mode], mode)
@@ -448,7 +460,7 @@ class TimelineWidget(QWidget):
         for i, (label, control) in enumerate(fields):
             row, col = divmod(i, 3)
             cell = QVBoxLayout()
-            cell.setSpacing(2)
+            cell.setSpacing(4)
             caption = QLabel(label)
             caption.setObjectName("muted")
             cell.addWidget(caption)
@@ -464,12 +476,15 @@ class TimelineWidget(QWidget):
         # Interpolation preview at a chosen time.
         preview_row = QHBoxLayout()
         preview_row.setSpacing(8)
-        preview_row.addWidget(QLabel("Preview at"))
+        preview_caption = QLabel("Preview at")
+        preview_caption.setObjectName("option")
+        preview_row.addWidget(preview_caption)
         self.preview_time_spin = _spin(
             0, self._max_time, 0, "s",
             "Preview time in seconds", step=0.1, decimals=2)
         self.preview_time_spin.valueChanged.connect(
             lambda _v: self._refresh_preview())
+        self.preview_time_spin.setFixedWidth(112)
         preview_row.addWidget(self.preview_time_spin)
         self.preview_label = QLabel("")
         self.preview_label.setObjectName("muted")
@@ -510,7 +525,7 @@ class TimelineWidget(QWidget):
         # Live preview panel beside the editor: frame + crop,
         # play the animation, scrub the preview time.
         preview_panel = QVBoxLayout()
-        preview_panel.setSpacing(6)
+        preview_panel.setSpacing(10)
         self.live_preview = _LivePreviewCanvas(self)
         preview_panel.addWidget(self.live_preview, 1)
         play_row = QHBoxLayout()
@@ -527,6 +542,9 @@ class TimelineWidget(QWidget):
             lambda v: self.preview_time_spin.setValue(v / 10.0))
         play_row.addWidget(self.preview_scrub, 1)
         preview_panel.addLayout(play_row)
+        self.live_preview.setFixedWidth(264)
+        self.preview_play_button.setFixedWidth(136)
+        self.preview_scrub.setMinimumWidth(104)
         outer.addLayout(preview_panel)
         self._preview_timer = QTimer(self)
         self._preview_timer.setInterval(50)
@@ -540,7 +558,8 @@ class TimelineWidget(QWidget):
     def _button(self, text, accessible, slot):
         button = QPushButton(text)
         button.setObjectName("secondary")
-        button.setMinimumHeight(32)
+        button.setMinimumHeight(38)
+        button.setMinimumWidth(104)
         button.setAccessibleName(accessible)
         button.setToolTip(accessible)
         button.clicked.connect(slot)

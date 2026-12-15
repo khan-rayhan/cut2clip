@@ -68,3 +68,27 @@ def test_live_preview_play_advances_and_frame_accepted(app):
     widget._advance_preview(0.1)  # past the end: stops at max
     assert widget.preview_time_spin.value() == pytest.approx(10.0)
     assert not widget._preview_timer.isActive()
+
+
+def test_editor_layout_polished_no_clipping(app):
+    widget = TimelineWidget(max_time=20.0)
+    widget.add_keyframe(KeyframePoint(0.0, -0.3, 1.0))
+    widget.add_keyframe(KeyframePoint(
+        10.0, 0.35, 1.6, y=-0.1, easing="smooth", hold=1.0))
+    widget.resize(980, 620)
+    widget.show()
+    app.processEvents()
+    # Responsive floor and roomy clay controls.
+    assert widget.minimumWidth() >= 720
+    assert widget.minimumHeight() >= 540
+    for control in (widget.time_spin, widget.x_spin, widget.mode_combo,
+                    widget.add_button, widget.apply_button):
+        assert control.minimumHeight() >= 36
+    # Preview panel + scrubber fully inside the widget (no clipping).
+    for control in (widget.live_preview, widget.preview_scrub,
+                    widget.preview_play_button, widget.keyframe_list):
+        geo = control.geometry()
+        assert geo.right() <= widget.width(), control
+        assert geo.bottom() <= widget.height(), control
+    assert widget.live_preview.width() >= 240
+    widget.close()

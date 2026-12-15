@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+- Keyframe editor UI polish: tidy title/hint, equal detail
+  columns with taller centred controls, compact keyframe list
+  (no giant empty area), equal buttons, and a wider lilac
+  Claymorphism live-preview panel whose Play button and time
+  scrubber no longer clip. The editor now has a 720x548
+  minimum size so panels never overlap or cramp.
+
 ### Added
 - Live preview panel beside the keyframe editor: the selected
   clip's frame with the framing crop outlined (outside dimmed),
