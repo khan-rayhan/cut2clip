@@ -448,12 +448,11 @@ def test_app_check_result_silent_stays_silent(app):
     window.close()
 
 
-def test_ytdlp_silent_check_frozen_never_pops(app):
-    """Regression (popup loop): in the frozen/installed app the
-    silent launch check must not pop the yt-dlp dialog — the
-    bundled yt-dlp cannot be updated on its own, so it repeated
-    on every launch. The Update button/status still show it,
-    and a manual check still pops."""
+def test_ytdlp_silent_check_frozen_pops_direct_update(app):
+    """Direct yt-dlp update: in the frozen/installed app the
+    silent launch check DOES pop when a newer yt-dlp exists —
+    it can now update itself from PyPI without waiting for a
+    Cut2Clip release. "Later" is still remembered per version."""
     from PySide6.QtCore import QSettings
 
     QSettings("ShortsAppTest", "TestYtFrozenSilent").clear()
@@ -462,13 +461,18 @@ def test_ytdlp_silent_check_frozen_never_pops(app):
     result = {"installed": "2026.11.23", "latest": "2026.12.12"}
     with mock.patch("src.updates.is_frozen", return_value=True), \
          mock.patch("src.gui.main_window.QMessageBox") as box_cls:
+        box = box_cls.return_value
+        update_btn, later_btn = mock.Mock(), mock.Mock()
+        box.addButton.side_effect = [update_btn, later_btn]
+        box.clickedButton.return_value = later_btn
         window._on_ytdlp_check_result(result, silent=True)
-        box_cls.assert_not_called()
+        box_cls.assert_called_once()
         assert window.ytdlp_update_button.isEnabled()
         assert "2026.12.12" in window.statusBar().currentMessage()
-        # Manual check in the same frozen app still offers it.
-        window._on_ytdlp_check_result(result, silent=False)
-        box_cls.assert_called_once()
+        # Dismissed version does not pop again on launch.
+        box_cls.reset_mock()
+        window._on_ytdlp_check_result(result, silent=True)
+        box_cls.assert_not_called()
     window.close()
 
 
@@ -516,17 +520,19 @@ def test_ytdlp_dismissal_remembered_per_version(app):
     window.close()
 
 
-def test_ytdlp_update_frozen_offers_app_check(app):
+def test_ytdlp_update_frozen_starts_direct_update(app):
+    """Frozen app: Update starts the direct yt-dlp update worker
+    instead of the old "wait for the next Cut2Clip release"
+    dialog."""
     window = MainWindow(settings_org="ShortsAppTest", settings_app="TestFrozen")
     with mock.patch("src.updates.is_frozen", return_value=True), \
          mock.patch("src.gui.main_window.QMessageBox") as box_cls, \
-         mock.patch.object(window, "_on_app_check") as app_check:
-        box = box_cls.return_value
-        box.clickedButton.return_value = box.addButton.return_value
+         mock.patch("src.gui.main_window.YtDlpUpdateWorker") as worker_cls:
         window._on_ytdlp_update()
-        first_button = box.addButton.call_args_list[0].args[0]
-        assert "Cut2Clip update" in first_button
-        app_check.assert_called_once()
+        worker_cls.assert_called_once()
+        worker_cls.return_value.start.assert_called_once()
+        box_cls.assert_not_called()
+        assert not window.ytdlp_update_button.isEnabled()
     window.close()
 
 

@@ -9,15 +9,22 @@ crash the app or pop up a dialog.
 
 from __future__ import annotations
 
+import ast
 import hashlib
+import importlib
+import importlib.util
 import json
 import os
+import pathlib
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 PYPI_YTDLP_URL = "https://pypi.org/pypi/yt-dlp/json"
 GITHUB_LATEST_RELEASE_URL = (
@@ -89,10 +96,168 @@ def is_newer(latest: str, current: str) -> bool:
 
 
 # ------------------------------------------------------------------- yt-dlp
+#
+# Direct yt-dlp updates (Rayhan, 2026-12-16): a yt-dlp fix must not
+# wait for the next Cut2Clip release. The frozen app downloads the
+# yt-dlp wheel from PyPI, verifies it against the SHA-256 PyPI
+# publishes, and installs the pure-Python package into the user
+# data dir. At startup (and right after an update) that copy is
+# loaded in preference to the bundled one when it is newer; a
+# broken copy is quarantined and the bundled one takes over again,
+# so a bad update can never brick downloads. Source runs keep the
+# pip path.
+
+PYPI_ALLOWED_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org"})
+# The yt-dlp wheel is a few MB; 64 MiB refuses a hostile/bloated
+# download while leaving years of growth room.
+MAX_YTDLP_WHEEL_BYTES = 64 * 1024 * 1024
+MAX_YTDLP_UNPACKED_BYTES = 128 * 1024 * 1024
+
+_bundled_ytdlp_version: str | None = None
+_active_override_version: str | None = None
+
+
+def user_data_dir() -> pathlib.Path:
+    """Per-user Cut2Clip data dir (not created until needed).
+
+    ``$CUT2CLIP_DATA_DIR`` overrides (tests); otherwise
+    ``%LOCALAPPDATA%\\Cut2Clip`` on Windows,
+    ``~/Library/Application Support/Cut2Clip`` on macOS and
+    ``$XDG_DATA_HOME/cut2clip`` (or ``~/.local/share/cut2clip``)
+    elsewhere."""
+    override = os.environ.get("CUT2CLIP_DATA_DIR")
+    if override:
+        return pathlib.Path(override)
+    if sys.platform.startswith("win"):
+        base = os.environ.get("LOCALAPPDATA") or str(
+            pathlib.Path.home() / "AppData" / "Local")
+        return pathlib.Path(base) / "Cut2Clip"
+    if sys.platform == "darwin":
+        return (pathlib.Path.home() / "Library"
+                / "Application Support" / "Cut2Clip")
+    base = os.environ.get("XDG_DATA_HOME") or str(
+        pathlib.Path.home() / ".local" / "share")
+    return pathlib.Path(base) / "cut2clip"
+
+
+def ytdlp_override_dir() -> pathlib.Path:
+    """Where a directly-updated yt-dlp lives:
+    ``<data dir>/yt-dlp/`` holding ``yt_dlp/`` + ``current.json``."""
+    return user_data_dir() / "yt-dlp"
+
+
+def _override_marker() -> dict | None:
+    try:
+        data = json.loads(
+            (ytdlp_override_dir() / "current.json")
+            .read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not data.get("version"):
+        return None
+    if not (ytdlp_override_dir() / "yt_dlp" / "__init__.py").is_file():
+        return None
+    return data
+
+
+def _bundled_version() -> str | None:
+    """Version of the yt-dlp shipped with the app / installed in
+    the source environment, captured before any override loads."""
+    global _bundled_ytdlp_version
+    if _bundled_ytdlp_version:
+        return _bundled_ytdlp_version
+    if _active_override_version:
+        return None
+    try:
+        from yt_dlp.version import __version__
+    except Exception:
+        return None
+    _bundled_ytdlp_version = __version__ or None
+    return _bundled_ytdlp_version
+
+
+def _purge_ytdlp_modules() -> None:
+    for name in [n for n in sys.modules
+                 if n == "yt_dlp" or n.startswith("yt_dlp.")]:
+        del sys.modules[name]
+
+
+def _load_ytdlp_from(override_dir: pathlib.Path,
+                     expected_version: str) -> None:
+    """Load ``yt_dlp`` from *override_dir* explicitly, bypassing
+    sys.path / PyInstaller's frozen importer (which would
+    otherwise keep serving the bundled copy). Raises on any
+    failure, leaving no half-loaded module behind."""
+    pkg_dir = override_dir / "yt_dlp"
+    spec = importlib.util.spec_from_file_location(
+        "yt_dlp", pkg_dir / "__init__.py",
+        submodule_search_locations=[str(pkg_dir)])
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load yt_dlp from {pkg_dir}")
+    module = importlib.util.module_from_spec(spec)
+    _purge_ytdlp_modules()
+    sys.modules["yt_dlp"] = module
+    try:
+        spec.loader.exec_module(module)
+        version_mod = importlib.import_module("yt_dlp.version")
+        loaded = getattr(version_mod, "__version__", None)
+        if loaded != expected_version:
+            raise ImportError(
+                f"yt-dlp override reports {loaded!r}, "
+                f"expected {expected_version!r}")
+        if not hasattr(module, "YoutubeDL"):
+            raise ImportError("yt-dlp override has no YoutubeDL")
+    except Exception:
+        _purge_ytdlp_modules()
+        raise
+
+
+def _reload_bundled_ytdlp() -> None:
+    _purge_ytdlp_modules()
+    try:
+        importlib.import_module("yt_dlp.version")
+    except Exception:
+        pass
+
+
+def activate_ytdlp_override() -> bool:
+    """Load the directly-updated yt-dlp when it is newer than the
+    bundled one. Idempotent; safe to call before every use.
+    A broken override is quarantined and the bundled copy used."""
+    global _active_override_version
+    if _active_override_version:
+        return True
+    marker = _override_marker()
+    if not marker:
+        return False
+    version = str(marker["version"])
+    bundled = _bundled_version()
+    if bundled and not is_newer(version, bundled):
+        # The app was upgraded past the override; bundled wins.
+        return False
+    try:
+        _load_ytdlp_from(ytdlp_override_dir(), version)
+    except Exception:
+        _active_override_version = None
+        _reload_bundled_ytdlp()
+        broken = ytdlp_override_dir().with_name(
+            f"yt-dlp.broken-{version}")
+        try:
+            if broken.exists():
+                shutil.rmtree(broken, ignore_errors=True)
+            os.replace(ytdlp_override_dir(), broken)
+        except OSError:
+            pass
+        return False
+    _active_override_version = version
+    return True
 
 
 def installed_ytdlp_version() -> str | None:
-    """The yt-dlp version bundled/available here, or None."""
+    """The yt-dlp version that will actually run: the direct
+    update when active, else the bundled/installed one."""
+    if activate_ytdlp_override() and _active_override_version:
+        return _active_override_version
     try:
         from yt_dlp.version import __version__
     except Exception:
@@ -132,9 +297,9 @@ def is_frozen() -> bool:
 
 def update_method() -> str:
     """How yt-dlp should be updated: "pip" when running from
-    source, "release" when frozen (updates ship with the next
-    Cut2Clip release)."""
-    return "release" if is_frozen() else "pip"
+    source, "direct" when frozen (verified wheel from PyPI into
+    the user data dir — no waiting for a Cut2Clip release)."""
+    return "direct" if is_frozen() else "pip"
 
 
 def latest_ytdlp_wheel_url(timeout: float = 10.0) -> str | None:
@@ -203,12 +368,12 @@ def update_ytdlp_pip(timeout: float = 300.0, progress_cb=None) -> tuple:
 
     Source runs only: in the frozen (installed) app pip cannot
     replace the bundled yt-dlp, so this returns (False, ...)
-    without running pip at all."""
+    without running pip at all — the frozen app uses
+    :func:`update_ytdlp_direct` instead."""
     if is_frozen():
         return (False,
                 "yt-dlp is bundled with Cut2Clip and cannot be updated "
-                "with pip; yt-dlp updates ship with the next Cut2Clip "
-                "release.")
+                "with pip; use the direct yt-dlp update instead.")
     if progress_cb is None:
         return _pip_upgrade_ytdlp(timeout)
     wheel_url = latest_ytdlp_wheel_url()
@@ -242,6 +407,247 @@ def update_ytdlp_pip(timeout: float = 300.0, progress_cb=None) -> tuple:
                 os.unlink(wheel_path)
             except OSError:
                 pass
+
+
+def latest_ytdlp_release(timeout: float = 10.0) -> dict | None:
+    """Latest yt-dlp wheel on PyPI with its published SHA-256.
+
+    Returns {version, url, filename, sha256, size} or None.
+    A wheel without a SHA-256 digest, or not on a PyPI host over
+    https, is refused: unverified code is never installed."""
+    data = _fetch_json(PYPI_YTDLP_URL, timeout)
+    if not data or not isinstance(data, dict):
+        return None
+    try:
+        version = str(data["info"]["version"])
+    except (KeyError, TypeError):
+        return None
+    wheels = []
+    for entry in data.get("urls") or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("packagetype") != "bdist_wheel":
+            continue
+        filename = entry.get("filename") or ""
+        if entry.get("url") and filename.endswith(".whl"):
+            wheels.append(entry)
+    if not wheels:
+        return None
+    entry = next(
+        (e for e in wheels if "py3-none-any" in e["filename"]),
+        wheels[0])
+    sha256 = ((entry.get("digests") or {}).get("sha256") or "")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", str(sha256)):
+        return None
+    try:
+        _validate_download_url(entry["url"], PYPI_ALLOWED_HOSTS)
+    except ValueError:
+        return None
+    size = entry.get("size")
+    return {
+        "version": version,
+        "url": entry["url"],
+        "filename": entry["filename"],
+        "sha256": str(sha256).lower(),
+        "size": size if isinstance(size, int) else None,
+    }
+
+
+def _wheel_version(version_py: pathlib.Path) -> str | None:
+    """Parse ``__version__`` from yt_dlp/version.py without
+    executing it (the wheel is verified, but parsing is free)."""
+    try:
+        tree = ast.parse(version_py.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "__version__"
+                for t in node.targets):
+            if isinstance(node.value, ast.Constant) and isinstance(
+                    node.value.value, str):
+                return node.value.value
+    return None
+
+
+def extract_ytdlp_wheel(wheel_path: str, dest_dir: str) -> str:
+    """Extract only the ``yt_dlp/`` package from a wheel into
+    *dest_dir* and return its version.
+
+    Zip-slip safe: absolute paths, ``..`` parts and symlinks are
+    refused, entries outside ``yt_dlp/`` are skipped, and the
+    unpacked size is capped. Raises ValueError on anything
+    malformed; a partial extraction is removed."""
+    dest = pathlib.Path(dest_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    total = 0
+    try:
+        with zipfile.ZipFile(wheel_path) as zf:
+            infos = zf.infolist()
+            if len(infos) > 10000:
+                raise ValueError("yt-dlp wheel has too many files.")
+            for info in infos:
+                name = info.filename.replace("\\", "/")
+                parts = [p for p in name.split("/") if p not in ("", ".")]
+                if ".." in parts or name.startswith("/") \
+                        or re.match(r"^[A-Za-z]:", name):
+                    raise ValueError(
+                        f"Unsafe path in yt-dlp wheel: {info.filename!r}")
+                if not parts or parts[0] != "yt_dlp":
+                    continue
+                mode = (info.external_attr >> 16) & 0o170000
+                if mode == 0o120000:
+                    raise ValueError(
+                        f"Symlink in yt-dlp wheel: {info.filename!r}")
+                if info.is_dir():
+                    continue
+                total += info.file_size
+                if total > MAX_YTDLP_UNPACKED_BYTES:
+                    raise ValueError("yt-dlp wheel unpacks too large.")
+                target = dest.joinpath(*parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out, 256 * 1024)
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+    if not (dest / "yt_dlp" / "__init__.py").is_file():
+        shutil.rmtree(dest, ignore_errors=True)
+        raise ValueError("yt-dlp wheel has no yt_dlp package.")
+    version = _wheel_version(dest / "yt_dlp" / "version.py")
+    if not version:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise ValueError("yt-dlp wheel has no readable version.")
+    return version
+
+
+def install_ytdlp_wheel(wheel_path: str, expected_version: str,
+                        sha256: str | None = None,
+                        activate: bool = True) -> tuple:
+    """Install a verified yt-dlp wheel into the override dir.
+
+    Extracts to staging, swaps it into place atomically (the old
+    copy is kept as backup until the new one loads), writes the
+    version marker, and hot-loads it. Any failure restores the
+    previous copy (or the bundled one) — rollback, never a
+    half-installed yt-dlp. Returns (ok, message)."""
+    global _active_override_version
+    _bundled_version()  # capture before any override load
+    parent = user_data_dir()
+    parent.mkdir(parents=True, exist_ok=True)
+    staging = pathlib.Path(tempfile.mkdtemp(
+        prefix=".yt-dlp-staging-", dir=parent))
+    backup = None
+    try:
+        version = extract_ytdlp_wheel(wheel_path, str(staging))
+        if version != expected_version:
+            return (False,
+                    f"yt-dlp wheel is {version}, expected "
+                    f"{expected_version}; not installing.")
+        (staging / "current.json").write_text(json.dumps({
+            "version": version,
+            "sha256": sha256,
+            "source": "pypi",
+        }), encoding="utf-8")
+        target = ytdlp_override_dir()
+        if target.exists():
+            backup = pathlib.Path(tempfile.mkdtemp(
+                prefix=".yt-dlp-backup-", dir=parent))
+            backup.rmdir()
+            os.replace(target, backup)
+        try:
+            os.replace(staging, target)
+            staging = None
+            if activate:
+                _load_ytdlp_from(target, version)
+                _active_override_version = version
+        except Exception as exc:
+            # Roll back: drop the broken copy, restore the old.
+            _active_override_version = None
+            shutil.rmtree(target, ignore_errors=True)
+            if backup is not None and backup.exists():
+                os.replace(backup, target)
+                backup = None
+                marker = _override_marker()
+                if marker:
+                    try:
+                        _load_ytdlp_from(
+                            target, str(marker["version"]))
+                        _active_override_version = str(
+                            marker["version"])
+                    except Exception:
+                        _active_override_version = None
+                        _reload_bundled_ytdlp()
+                else:
+                    _reload_bundled_ytdlp()
+            else:
+                _reload_bundled_ytdlp()
+            return (False,
+                    f"yt-dlp {version} did not load ({exc}); "
+                    "kept the previous version.")
+        if backup is not None:
+            shutil.rmtree(backup, ignore_errors=True)
+        return True, f"yt-dlp updated to {version}."
+    except Exception as exc:
+        return False, f"Could not install yt-dlp update: {exc}"
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def update_ytdlp_direct(timeout: float = 300.0,
+                        progress_cb=None) -> tuple:
+    """Update yt-dlp directly from PyPI (frozen app path).
+
+    Checks PyPI, downloads the wheel with MB progress, verifies
+    size + SHA-256 against PyPI's published digest, installs it
+    into the user data dir and hot-loads it. No Cut2Clip release
+    needed. Returns (ok, message)."""
+    release = latest_ytdlp_release()
+    if release is None:
+        return (False,
+                "Could not reach PyPI, or PyPI published no "
+                "verified yt-dlp wheel.")
+    current = installed_ytdlp_version()
+    if current and not is_newer(release["version"], current):
+        return True, f"yt-dlp is up to date ({current})."
+    parent = user_data_dir()
+    parent.mkdir(parents=True, exist_ok=True)
+    fd, wheel_path = tempfile.mkstemp(
+        suffix=".whl", prefix=".yt-dlp-wheel-", dir=parent)
+    os.close(fd)
+    try:
+        def _download_progress(downloaded, total):
+            if progress_cb is not None:
+                progress_cb(downloaded, total, "downloading")
+
+        try:
+            download_file(
+                release["url"], wheel_path,
+                progress_cb=_download_progress,
+                allowed_hosts=PYPI_ALLOWED_HOSTS,
+                max_bytes=MAX_YTDLP_WHEEL_BYTES,
+                expected_sha256=release["sha256"],
+                expected_size=release["size"])
+        except Exception as exc:
+            return False, f"Could not download the yt-dlp update: {exc}"
+        if progress_cb is not None:
+            progress_cb(0, None, "installing")
+        return install_ytdlp_wheel(
+            wheel_path, release["version"], sha256=release["sha256"])
+    finally:
+        try:
+            os.unlink(wheel_path)
+        except OSError:
+            pass
+
+
+def update_ytdlp(timeout: float = 300.0, progress_cb=None) -> tuple:
+    """Update yt-dlp the way this run allows: direct verified
+    wheel when frozen, pip from source."""
+    if is_frozen():
+        return update_ytdlp_direct(timeout, progress_cb)
+    return update_ytdlp_pip(timeout, progress_cb)
 
 
 # ------------------------------------------------------------- Cut2Clip app

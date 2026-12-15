@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+- Direct yt-dlp updates in the installed app: a new yt-dlp no
+  longer waits for the next Cut2Clip release. The launch check
+  (and Settings → Check) pops "Update now / Later" when PyPI
+  has a newer yt-dlp; Update downloads the wheel with MB
+  progress, verifies it against PyPI's published SHA-256 and
+  size (https, PyPI hosts only, size-capped), and installs it
+  into the user data folder (`%LOCALAPPDATA%\Cut2Clip\yt-dlp`
+  on Windows), where it is loaded in preference to the bundled
+  copy and takes effect immediately. A broken update rolls
+  back to the previous version automatically, and a bundled
+  yt-dlp newer than the downloaded one wins after an app
+  upgrade. Source runs keep updating yt-dlp with pip.
+
 ### Changed
 - New app icon: the lilac/mint phone-and-film-strip artwork
   now fills the whole icon shape with no blank space around

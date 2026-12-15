@@ -105,7 +105,7 @@ def test_latest_ytdlp_version_bad_payload():
 
 def test_update_method_frozen_vs_source():
     with mock.patch("src.updates.is_frozen", return_value=True):
-        assert updates.update_method() == "release"
+        assert updates.update_method() == "direct"
     with mock.patch("src.updates.is_frozen", return_value=False):
         assert updates.update_method() == "pip"
 

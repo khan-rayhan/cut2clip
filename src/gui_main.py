@@ -20,6 +20,10 @@ def _prepend_bundle_dir() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     _prepend_bundle_dir()
+    # A directly-updated yt-dlp (user data dir) wins over the
+    # bundled one; activate before anything imports yt_dlp.
+    from src import updates
+    updates.activate_ytdlp_override()
     from PySide6.QtWidgets import QApplication
 
     # Absolute import on purpose: when PyInstaller freezes this file

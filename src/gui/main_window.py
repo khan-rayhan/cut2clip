@@ -1894,13 +1894,10 @@ class MainWindow(QMainWindow):
 
     def _silent_update_checks(self) -> None:
         """One silent background check for yt-dlp and Cut2Clip
-        updates. Only pops up when a newer version is found —
-        and in the frozen (installed) app the yt-dlp half never
-        pops at all: the bundled yt-dlp cannot be updated on its
-        own, so that dialog could only repeat on every launch
-        until the next Cut2Clip release. The silent Cut2Clip
-        check still pops when a newer release exists, which is
-        the update that actually carries the new yt-dlp."""
+        updates. Only pops up when a newer version is found.
+        yt-dlp updates directly from PyPI (verified wheel into
+        the user data dir), so a new yt-dlp never waits for a
+        Cut2Clip release; "Later" is remembered per version."""
         if not self.isVisible():
             return
         self._on_ytdlp_check(silent=True)
@@ -2079,15 +2076,6 @@ class MainWindow(QMainWindow):
             have = installed or "not installed"
             self.statusBar().showMessage(
                 f"yt-dlp {latest} is available (you have {have}).")
-            if silent and updates.is_frozen():
-                # Installed app: the bundled yt-dlp cannot be
-                # updated on its own, so a silent popup here can
-                # only repeat on every launch until the next
-                # Cut2Clip release — the loop this fixes. The
-                # silent Cut2Clip check pops instead when a newer
-                # release (carrying the new yt-dlp) exists, and a
-                # manual yt-dlp check still shows the dialog.
-                return
             if silent and self._ytdlp_dismissed_version() == latest:
                 # The user already said "Later" to this exact
                 # version; do not pop it again on launch. The
@@ -2130,23 +2118,9 @@ class MainWindow(QMainWindow):
             self._remember_ytdlp_dismissal(latest)
 
     def _on_ytdlp_update(self) -> None:
-        if updates.update_method() == "release":
-            # Frozen bundle: pip cannot replace the bundled yt-dlp.
-            box = QMessageBox(self)
-            box.setWindowTitle("yt-dlp is bundled with Cut2Clip")
-            box.setText(
-                "The installed app bundles yt-dlp, so it cannot be "
-                "updated on its own.")
-            box.setInformativeText(
-                "yt-dlp updates ship with the next Cut2Clip release. "
-                "Check for a Cut2Clip update instead?")
-            app_btn = box.addButton("Check for Cut2Clip update",
-                                    QMessageBox.AcceptRole)
-            box.addButton("Close", QMessageBox.RejectRole)
-            box.exec()
-            if box.clickedButton() is app_btn:
-                self._on_app_check()
-            return
+        # Frozen app: verified wheel straight from PyPI into the
+        # user data dir. Source run: pip. Either way the worker
+        # reports MB progress and the result here.
         self.ytdlp_update_button.setEnabled(False)
         self.statusBar().showMessage("Updating yt-dlp…")
         worker = YtDlpUpdateWorker()

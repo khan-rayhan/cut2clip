@@ -95,6 +95,8 @@ def cmd_live(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import updates
+    updates.activate_ytdlp_override()
     parser = argparse.ArgumentParser(prog="cut2clip",
                                      description="Vertical Shorts/Reels from URLs (10-120s clips, 40s by default)")
     sub = parser.add_subparsers(dest="command", required=True)

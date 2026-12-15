@@ -11,9 +11,20 @@ from __future__ import annotations
 import dataclasses
 import os
 
-import yt_dlp
-
+from . import updates
 from .performance import ffmpeg_timeout, run_ffmpeg
+
+
+def _yt_dlp():
+    """The yt_dlp module to use: a directly-updated copy from
+    the user data dir when one is installed and newer than the
+    bundled one, else the bundled/installed package. Imported
+    lazily so the override can be activated before first use —
+    and so an in-app yt-dlp update takes effect without a
+    restart."""
+    updates.activate_ytdlp_override()
+    import yt_dlp
+    return yt_dlp
 
 
 class IngestionError(Exception):
@@ -132,7 +143,7 @@ def _extract(url: str, opts: dict, download: bool):
     disabling verification only happens when the user explicitly opts
     in with CUT2CLIP_ALLOW_INSECURE_YTDLP=1."""
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with _yt_dlp().YoutubeDL(opts) as ydl:
             return ydl.extract_info(url, download=download)
     except Exception as exc:
         msg = str(exc)
@@ -147,7 +158,7 @@ def _extract(url: str, opts: dict, download: bool):
               "OS certificate store (verification stays on).",
               file=sys.stderr)
         try:
-            with yt_dlp.YoutubeDL(retry_opts) as ydl:
+            with _yt_dlp().YoutubeDL(retry_opts) as ydl:
                 return ydl.extract_info(url, download=download)
         except Exception as exc2:
             if "CERTIFICATE_VERIFY_FAILED" not in str(exc2) and "certificate verify failed" not in str(exc2):
@@ -156,7 +167,7 @@ def _extract(url: str, opts: dict, download: bool):
                 print("WARNING: CUT2CLIP_ALLOW_INSECURE_YTDLP=1 - retrying with "
                       "certificate verification OFF. This is insecure.",
                       file=sys.stderr)
-                with yt_dlp.YoutubeDL({**opts, "nocheckcertificate": True}) as ydl:
+                with _yt_dlp().YoutubeDL({**opts, "nocheckcertificate": True}) as ydl:
                     return ydl.extract_info(url, download=download)
             print("ERROR: certificate verification failed even with the "
                   "OS certificate store. Install your network's proxy CA "

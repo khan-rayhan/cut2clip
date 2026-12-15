@@ -258,7 +258,7 @@ def _fake_update_with_progress(progress_cb):
 def test_worker_progress_signal_emits_mb_labels(app):
     labels = []
 
-    def fake_update(progress_cb=None):
+    def fake_update(timeout=300.0, progress_cb=None):
         return _fake_update_with_progress(progress_cb)
 
     worker = YtDlpUpdateWorker()

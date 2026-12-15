@@ -218,7 +218,8 @@ def _make_fake_ydl(failures: int, err: str = _CERT_ERR):
 def test_cert_error_retries_with_system_store_not_insecure(monkeypatch):
     monkeypatch.delenv("CUT2CLIP_ALLOW_INSECURE_YTDLP", raising=False)
     fake = _make_fake_ydl(failures=1)
-    monkeypatch.setattr(ingestion.yt_dlp, "YoutubeDL", fake)
+    monkeypatch.setattr(ingestion, "_yt_dlp",
+                        lambda: type("M", (), {"YoutubeDL": fake}))
     assert ingestion._extract("https://example.com/v", {}, download=False) == {"title": "ok"}
     assert len(fake.calls) == 2
     assert "no-certifi" in fake.calls[1].get("compat_opts", set())
@@ -228,7 +229,8 @@ def test_cert_error_retries_with_system_store_not_insecure(monkeypatch):
 def test_cert_error_fails_loud_without_optin(monkeypatch):
     monkeypatch.delenv("CUT2CLIP_ALLOW_INSECURE_YTDLP", raising=False)
     fake = _make_fake_ydl(failures=99)
-    monkeypatch.setattr(ingestion.yt_dlp, "YoutubeDL", fake)
+    monkeypatch.setattr(ingestion, "_yt_dlp",
+                        lambda: type("M", (), {"YoutubeDL": fake}))
     with pytest.raises(Exception, match="CERTIFICATE_VERIFY_FAILED"):
         ingestion._extract("https://example.com/v", {}, download=False)
     assert len(fake.calls) == 2
@@ -238,7 +240,8 @@ def test_cert_error_fails_loud_without_optin(monkeypatch):
 def test_cert_error_insecure_retry_only_with_explicit_optin(monkeypatch):
     monkeypatch.setenv("CUT2CLIP_ALLOW_INSECURE_YTDLP", "1")
     fake = _make_fake_ydl(failures=2)
-    monkeypatch.setattr(ingestion.yt_dlp, "YoutubeDL", fake)
+    monkeypatch.setattr(ingestion, "_yt_dlp",
+                        lambda: type("M", (), {"YoutubeDL": fake}))
     assert ingestion._extract("https://example.com/v", {}, download=False) == {"title": "ok"}
     assert len(fake.calls) == 3
     assert fake.calls[2].get("nocheckcertificate") is True
@@ -246,7 +249,8 @@ def test_cert_error_insecure_retry_only_with_explicit_optin(monkeypatch):
 
 def test_non_cert_error_is_not_retried(monkeypatch):
     fake = _make_fake_ydl(failures=99, err="boom")
-    monkeypatch.setattr(ingestion.yt_dlp, "YoutubeDL", fake)
+    monkeypatch.setattr(ingestion, "_yt_dlp",
+                        lambda: type("M", (), {"YoutubeDL": fake}))
     with pytest.raises(Exception, match="boom"):
         ingestion._extract("https://example.com/v", {}, download=False)
     assert len(fake.calls) == 1

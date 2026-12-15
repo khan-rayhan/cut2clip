@@ -323,9 +323,10 @@ class YtDlpCheckWorker(QThread):
 
 class YtDlpUpdateWorker(QThread):
     """Upgrade yt-dlp by downloading the latest wheel from PyPI
-    and installing it (source runs only). Emits MB progress while
-    the wheel downloads, an "Installing…" state while pip runs,
-    then (ok, message)."""
+    and installing it — pip from source, verified direct wheel
+    into the user data dir when frozen. Emits MB progress while
+    the wheel downloads, an "Installing…" state while it
+    installs, then (ok, message)."""
 
     progress = Signal(int, str)  # percent, label
     finished_update = Signal(bool, str)
@@ -347,7 +348,7 @@ class YtDlpUpdateWorker(QThread):
                 self.progress.emit(
                     0, f"{downloaded / (1024 * 1024):.1f} MB")
 
-        ok, message = updates.update_ytdlp_pip(progress_cb=_progress)
+        ok, message = updates.update_ytdlp(progress_cb=_progress)
         self.finished_update.emit(ok, message)
 
 
