@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.7] - 2026-12-16
 
 ### Added
 - Direct yt-dlp updates in the installed app: a new yt-dlp no
@@ -21,8 +21,7 @@
   now fills the whole icon shape with no blank space around
   it, cropped tight to its bounds. The same artwork is used
   everywhere — exe, installer, title bar, taskbar and
-  Alt-Tab — as a multi-size icon (16-256 px). Takes effect
-  in the next release.
+  Alt-Tab — as a multi-size icon (16-256 px).
 - Professional window chrome: the title bar, taskbar and
   Alt-Tab now show the Cut2Clip icon at every size (Qt never
   set a window icon before, so Windows showed a generic
@@ -32,8 +31,7 @@
   plum text, soft peach border, rounded corners) instead of
   the default dark strip. Window margins and header alignment
   were tidied to match. The title bar now shows just the app
-  icon and "Cut2Clip v<version>". Takes effect in the next
-  release.
+  icon and "Cut2Clip v<version>".
 
 ### Fixed
 - Windows no longer shows a blank publisher for the app: the
@@ -44,9 +42,6 @@
   stable AppId. This does not by itself remove the SmartScreen
   "Unknown publisher" warning — that needs code signing; see
   `packaging/CODE_SIGNING.md` for the prepared plan.
-- Release installers now ship with a `.sha256` checksum file
-  beside the Setup exe, so a download can be verified against
-  the exact file the build produced.
 
 ## [1.0.6] - 2026-12-16
 
