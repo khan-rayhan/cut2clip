@@ -127,3 +127,27 @@ def test_workflow_publishes_installer_sha256_checksum():
     assert "Write installer SHA-256 checksum" in wf
     assert "Get-FileHash" in wf and "SHA256" in wf
     assert wf.count("Cut2Clip-Setup-*.exe.sha256") >= 2
+
+
+def test_dependabot_and_codeql_configured():
+    """Dependabot update PRs (pip + Actions) and CodeQL scanning
+    must stay configured so dependency/code vulnerabilities
+    surface instead of going unnoticed."""
+    dep = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    assert 'package-ecosystem: "pip"' in dep
+    assert 'package-ecosystem: "github-actions"' in dep
+    codeql = (ROOT / ".github" / "workflows" / "codeql.yml").read_text(
+        encoding="utf-8")
+    assert "github/codeql-action/analyze" in codeql
+    assert "security-events: write" in codeql
+
+
+def test_workflow_attests_provenance_and_publishes_sbom():
+    """Each release installer gets a SLSA build-provenance
+    attestation and an SPDX SBOM beside it."""
+    wf = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(
+        encoding="utf-8")
+    assert "actions/attest-build-provenance" in wf
+    assert "attestations: write" in wf and "id-token: write" in wf
+    assert "anchore/sbom-action" in wf
+    assert wf.count("Cut2Clip-sbom.spdx.json") >= 2

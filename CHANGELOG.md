@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- Repository security automation: Dependabot now opens weekly
+  update pull requests for Python dependencies and GitHub
+  Actions, and a CodeQL workflow scans the Python code on
+  pushes, pull requests and weekly (findings under Security →
+  Code scanning).
+- Each release installer now gets a SLSA build-provenance
+  attestation (verify with `gh attestation verify`) and an
+  SPDX SBOM (`Cut2Clip-sbom.spdx.json`) listing the Python
+  dependencies in the build, published beside the installer.
 - The release workflow now publishes a SHA-256 checksum file
   (`Cut2Clip-Setup-<version>.exe.sha256`) beside the installer
   on every release, so anyone can verify the download matches
