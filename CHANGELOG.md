@@ -32,6 +32,13 @@
   minimum size so panels never overlap or cramp.
 
 ### Added
+- Keyframe editor details and tools: a summary line (count,
+  time span, zoom and X ranges), per-keyframe move speed in
+  the list, Undo/Redo (Ctrl+Z / Ctrl+Y), Copy/Paste keyframe
+  at the playhead (Ctrl+C / Ctrl+V, via the clipboard),
+  Snap to playhead, 0.1s nudge buttons and arrow keys
+  (Shift for 1s), and one-click preset moves at the playhead
+  (Zoom in/out, Pan left/right/up/down).
 - Live preview panel beside the keyframe editor: the selected
   clip's frame with the framing crop outlined (outside dimmed),
   updating instantly as keyframes are edited, selected or
