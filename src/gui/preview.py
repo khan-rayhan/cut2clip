@@ -154,6 +154,7 @@ class ClipPreview(QWidget):
         self._fallback = False
         self._keyframes: list = []
         self.on_drag = None  # set by the main window: dx fraction
+        self.on_frame = None  # set by main window: QImage per frame
 
         self._area = _VideoArea(self)
         self._area.drag_callback = self._on_area_drag
@@ -265,7 +266,10 @@ class ClipPreview(QWidget):
 
     def _on_frame(self, frame) -> None:
         if frame.isValid():
-            self._area.set_frame(frame.toImage())
+            image = frame.toImage()
+            self._area.set_frame(image)
+            if self.on_frame is not None:
+                self.on_frame(image)
 
     def _on_duration(self, duration_ms: int) -> None:
         self._duration_ms = duration_ms

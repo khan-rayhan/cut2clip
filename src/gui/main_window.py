@@ -785,6 +785,7 @@ class MainWindow(QMainWindow):
         review_layout.setContentsMargins(12, 10, 12, 10)
         self.preview = ClipPreview()
         self.preview.on_drag = self._on_preview_drag
+        self.preview.on_frame = self._on_preview_frame
         review_layout.addWidget(self.preview)
         reframe_row = QHBoxLayout()
         reframe_row.setSpacing(8)
@@ -842,6 +843,9 @@ class MainWindow(QMainWindow):
             self._on_timeline_keyframes)
         self.keyframe_timeline.apply_requested.connect(
             self._on_apply_keyframes)
+        self.aspect_combo.currentIndexChanged.connect(
+            lambda _i: self._sync_preview_aspect())
+        self._sync_preview_aspect()
         review_layout.addWidget(self.keyframe_timeline)
         # Finished-clip extras: a thumbnail frame and the audio
         # tracks (full/voice/music) beside the selected clip.
@@ -1814,6 +1818,22 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Preset saved: {name}.")
 
     # ------------------------------------------------------------ review extras
+
+    def _on_preview_frame(self, image) -> None:
+        """Feed the playing clip's frame to the keyframe editor's
+        live preview panel, beside the controls."""
+        timeline = getattr(self, "keyframe_timeline", None)
+        if timeline is not None:
+            timeline.set_preview_frame(image)
+
+    def _sync_preview_aspect(self) -> None:
+        timeline = getattr(self, "keyframe_timeline", None)
+        if timeline is None:
+            return
+        aspect = {"vertical": 9 / 16, "square": 1.0,
+                  "landscape": 16 / 9}.get(
+                      self.aspect_combo.currentData(), 9 / 16)
+        timeline.set_preview_aspect(aspect)
 
     def _on_timeline_keyframes(self, points) -> None:
         self._keyframes = sorted(p.as_tuple() for p in points)

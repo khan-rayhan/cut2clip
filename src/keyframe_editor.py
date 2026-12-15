@@ -21,12 +21,13 @@ import sys
 from dataclasses import asdict, dataclass
 from typing import List
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient,
+                           QPainter, QPen)
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QGridLayout,
                                QHBoxLayout, QLabel, QListWidget,
-                               QPushButton, QSpinBox, QVBoxLayout,
-                               QWidget)
+                               QPushButton, QSlider, QSpinBox,
+                               QVBoxLayout, QWidget)
 
 from .keyframes import (EASING_LABELS, EASING_MODES, clamp_easing,
                         clamp_hold, clamp_offset, clamp_zoom,
@@ -182,6 +183,167 @@ class _TimelineCanvas(QWidget):
         super().paintEvent(event)
 
 
+def framing_rect(src_w, src_h, aspect, x, y, zoom):
+    """Crop rectangle (x, y, w, h) in source pixels for a framing.
+
+    ``aspect`` is crop width/height; ``x``/``y`` shift the crop
+    centre by that fraction of the crop size; ``zoom`` shrinks
+    the crop. The rectangle is always clamped inside the source.
+    """
+    src_w, src_h = max(1.0, float(src_w)), max(1.0, float(src_h))
+    aspect = max(0.05, float(aspect))
+    if src_w / src_h > aspect:
+        crop_h = src_h
+        crop_w = crop_h * aspect
+    else:
+        crop_w = src_w
+        crop_h = crop_w / aspect
+    zoom = clamp_zoom(zoom)
+    crop_w /= zoom
+    crop_h /= zoom
+    cx = src_w / 2.0 + clamp_offset(x) * crop_w
+    cy = src_h / 2.0 + clamp_offset(y) * crop_h
+    rx = max(0.0, min(src_w - crop_w, cx - crop_w / 2.0))
+    ry = max(0.0, min(src_h - crop_h, cy - crop_h / 2.0))
+    return rx, ry, crop_w, crop_h
+
+
+class _LivePreviewCanvas(QWidget):
+    """Current clip frame with the framing crop drawn over it.
+
+    Shows the whole source frame letterboxed, dims everything
+    outside the crop rectangle and outlines the crop in pink, so
+    X/Y/zoom edits are visible the moment they are made. With no
+    clip loaded it draws a placeholder scene instead.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._image: QImage | None = None
+        self.framing = (0.0, 0.0, 1.0)  # x, y, zoom
+        self.aspect = 9.0 / 16.0
+        self.time = 0.0
+        self.setMinimumSize(220, 300)
+        self.setAccessibleName("Keyframe live preview")
+        self.setAccessibleDescription(
+            "Clip frame with the current framing crop outlined; "
+            "updates as keyframes are edited.")
+
+    @property
+    def has_frame(self) -> bool:
+        return self._image is not None and not self._image.isNull()
+
+    def set_frame(self, image) -> None:
+        self._image = image
+        self.update()
+
+    def set_framing(self, x, y, zoom, time) -> None:
+        self.framing = (float(x), float(y), float(zoom))
+        self.time = float(time)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        painter.setBrush(QColor(74, 44, 109))
+        painter.setPen(QPen(QColor(255, 255, 255), 3))
+        painter.drawRoundedRect(2, 2, w - 4, h - 4, 16, 16)
+        # Source frame area: 16:9-ish box centred in the panel.
+        margin = 12
+        box_w = w - 2 * margin
+        box_h = int(box_w * 9 / 16)
+        box = QRectF(margin, 34, box_w, box_h)
+        painter.save()
+        painter.setClipRect(box)
+        if self.has_frame:
+            painter.drawImage(box, self._image)
+            src_w, src_h = self._image.width(), self._image.height()
+        else:
+            grad = QLinearGradient(box.topLeft(), box.bottomRight())
+            grad.setColorAt(0.0, QColor(255, 214, 196))
+            grad.setColorAt(0.55, QColor(196, 168, 214))
+            grad.setColorAt(1.0, QColor(107, 85, 133))
+            painter.fillRect(box, grad)
+            painter.setBrush(QColor(255, 247, 239, 200))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(box.center().x() - 34,
+                                box.center().y() - 52, 68, 68)
+            painter.setBrush(QColor(194, 46, 99, 220))
+            painter.drawRoundedRect(box.center().x() - 52,
+                                    box.center().y() + 22, 104, 64,
+                                    24, 24)
+            src_w, src_h = 1920, 1080
+        x, y, zoom = self.framing
+        rx, ry, rw, rh = framing_rect(src_w, src_h, self.aspect,
+                                      x, y, zoom)
+        crop = QRectF(box.x() + rx / src_w * box.width(),
+                      box.y() + ry / src_h * box.height(),
+                      rw / src_w * box.width(),
+                      rh / src_h * box.height())
+        # Dim outside the crop, outline it, mark its centre.
+        painter.setBrush(QColor(30, 16, 48, 150))
+        painter.setPen(Qt.PenStyle.NoPen)
+        for rect in (QRectF(box.x(), box.y(), box.width(),
+                            crop.y() - box.y()),
+                     QRectF(box.x(), crop.bottom(), box.width(),
+                            box.bottom() - crop.bottom()),
+                     QRectF(box.x(), crop.y(), crop.x() - box.x(),
+                            crop.height()),
+                     QRectF(crop.right(), crop.y(),
+                            box.right() - crop.right(),
+                            crop.height())):
+            if rect.width() > 0 and rect.height() > 0:
+                painter.drawRect(rect)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(194, 46, 99), 3))
+        painter.drawRoundedRect(crop, 8, 8)
+        painter.setPen(QPen(QColor(255, 255, 255), 2))
+        cx, cy = crop.center().x(), crop.center().y()
+        painter.drawLine(int(cx - 8), int(cy), int(cx + 8), int(cy))
+        painter.drawLine(int(cx), int(cy - 8), int(cx), int(cy + 8))
+        painter.restore()
+        # Output preview: the cropped region itself, large.
+        out_top = int(box.bottom()) + 34
+        out_h = max(60, h - out_top - 44)
+        out_w = min(box_w, int(out_h * self.aspect))
+        out_h = int(out_w / self.aspect)
+        out = QRectF((w - out_w) / 2, out_top, out_w, out_h)
+        painter.save()
+        painter.setClipRect(out)
+        if self.has_frame:
+            painter.drawImage(out, self._image,
+                              QRectF(rx, ry, rw, rh))
+        else:
+            grad = QLinearGradient(out.topLeft(), out.bottomRight())
+            grad.setColorAt(0.0, QColor(255, 214, 196))
+            grad.setColorAt(1.0, QColor(194, 46, 99))
+            painter.fillRect(out, grad)
+        painter.restore()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(255, 255, 255), 2))
+        painter.drawRoundedRect(out, 10, 10)
+        painter.setPen(QColor(255, 247, 239))
+        painter.setFont(QFont("Nunito", 9, QFont.Weight.Bold))
+        painter.drawText(margin, int(box.bottom()) + 8, box_w, 18,
+                         Qt.AlignmentFlag.AlignCenter, "Output")
+        painter.setPen(QColor(255, 247, 239))
+        painter.setFont(QFont("Nunito", 10, QFont.Weight.Bold))
+        painter.drawText(margin, 8, box_w, 20,
+                         Qt.AlignmentFlag.AlignCenter,
+                         f"Live preview  {self.time:.1f}s")
+        painter.setFont(QFont("Nunito", 9))
+        painter.drawText(margin, h - 40, box_w, 36,
+                         Qt.AlignmentFlag.AlignCenter
+                         | Qt.TextFlag.TextWordWrap,
+                         f"X {x:+.0%}   Y {y:+.0%}   Zoom {zoom:.0%}"
+                         + ("" if self.has_frame
+                            else "\n(select a clip for its frame)"))
+        painter.end()
+        super().paintEvent(event)
+
+
+
 def _spin(minimum, maximum, value, suffix, name, step=1.0,
           decimals=0):
     spin = QDoubleSpinBox() if decimals else QSpinBox()
@@ -226,9 +388,13 @@ class TimelineWidget(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Keyframe editor")
 
-        layout = QVBoxLayout(self)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(10)
+        layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+        outer.addLayout(layout, 1)
         title = QLabel("Keyframe editor — framing moves between "
                        "keyframes (Ctrl+click timeline to add, "
                        "drag to move):")
@@ -301,7 +467,7 @@ class TimelineWidget(QWidget):
         preview_row.addWidget(QLabel("Preview at"))
         self.preview_time_spin = _spin(
             0, self._max_time, 0, "s",
-            "Preview time in seconds", step=0.1, decimals=1)
+            "Preview time in seconds", step=0.1, decimals=2)
         self.preview_time_spin.valueChanged.connect(
             lambda _v: self._refresh_preview())
         preview_row.addWidget(self.preview_time_spin)
@@ -340,6 +506,32 @@ class TimelineWidget(QWidget):
         buttons.addStretch()
         buttons.addWidget(self.apply_button)
         layout.addLayout(buttons)
+
+        # Live preview panel beside the editor: frame + crop,
+        # play the animation, scrub the preview time.
+        preview_panel = QVBoxLayout()
+        preview_panel.setSpacing(6)
+        self.live_preview = _LivePreviewCanvas(self)
+        preview_panel.addWidget(self.live_preview, 1)
+        play_row = QHBoxLayout()
+        play_row.setSpacing(8)
+        self.preview_play_button = self._button(
+            "Play preview", "Play the keyframe framing animation",
+            self.toggle_preview_play)
+        play_row.addWidget(self.preview_play_button)
+        self.preview_scrub = QSlider(Qt.Orientation.Horizontal)
+        self.preview_scrub.setAccessibleName("Preview time scrubber")
+        self.preview_scrub.setMinimumHeight(28)
+        self.preview_scrub.setRange(0, int(self._max_time * 10))
+        self.preview_scrub.valueChanged.connect(
+            lambda v: self.preview_time_spin.setValue(v / 10.0))
+        play_row.addWidget(self.preview_scrub, 1)
+        preview_panel.addLayout(play_row)
+        outer.addLayout(preview_panel)
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setInterval(50)
+        self._preview_timer.timeout.connect(
+            lambda: self._advance_preview(0.05))
         if keyframes:
             self.set_keyframes(keyframes)
         else:
@@ -368,6 +560,8 @@ class TimelineWidget(QWidget):
         self._max_time = max(float(max_time), self._min_time + 1.0)
         self.time_spin.setMaximum(self._max_time)
         self.preview_time_spin.setMaximum(self._max_time)
+        if hasattr(self, "preview_scrub"):
+            self.preview_scrub.setMaximum(int(self._max_time * 10))
         self._refresh()
 
     def get_keyframes(self) -> List[KeyframePoint]:
@@ -400,6 +594,9 @@ class TimelineWidget(QWidget):
         if index is not None and not (0 <= index < len(self._keyframes)):
             index = None
         self._selected_index = index
+        if index is not None:
+            self.preview_time_spin.setValue(
+                self._keyframes[index].time)
         self._refresh()
         self.selection_changed.emit(
             self._keyframes[index] if index is not None else None)
@@ -449,6 +646,39 @@ class TimelineWidget(QWidget):
             self.default_offset, self.default_zoom, self.default_y)
         self.preview_label.setText(
             f"At {t:.1f}s: X {x:+.0%}  Y {y:+.0%}  Zoom {zoom:.0%}")
+        if hasattr(self, "live_preview"):
+            self.live_preview.set_framing(x, y, zoom, t)
+            self.preview_scrub.blockSignals(True)
+            self.preview_scrub.setValue(int(round(t * 10)))
+            self.preview_scrub.blockSignals(False)
+
+    def set_preview_frame(self, image) -> None:
+        """Show this clip frame in the live preview panel."""
+        self.live_preview.set_frame(image)
+
+    def set_preview_aspect(self, aspect: float) -> None:
+        """Crop aspect (width/height) drawn in the preview."""
+        self.live_preview.aspect = max(0.05, float(aspect))
+        self.live_preview.update()
+
+    def toggle_preview_play(self) -> None:
+        if self._preview_timer.isActive():
+            self._preview_timer.stop()
+            self.preview_play_button.setText("Play preview")
+            return
+        if self.preview_time_spin.value() >= self._max_time:
+            self.preview_time_spin.setValue(self._min_time)
+        self._preview_timer.start()
+        self.preview_play_button.setText("Pause preview")
+
+    def _advance_preview(self, dt: float) -> None:
+        t = self.preview_time_spin.value() + dt
+        if t >= self._max_time:
+            self.preview_time_spin.setValue(self._max_time)
+            self._preview_timer.stop()
+            self.preview_play_button.setText("Play preview")
+        else:
+            self.preview_time_spin.setValue(t)
 
     def _emit_all(self) -> None:
         self.keyframes_changed.emit(self.get_keyframes())

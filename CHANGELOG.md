@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Added
+- Live preview panel beside the keyframe editor: the selected
+  clip's frame with the framing crop outlined (outside dimmed),
+  updating instantly as keyframes are edited, selected or
+  scrubbed, with Play preview animation and a time scrubber.
+  The crop follows the chosen output aspect (9:16 / 1:1 / 16:9).
 - Extended keyframe editor in Review: a detail list (time, X/Y
   shift, zoom, easing mode, hold), edit controls for the
   selected keyframe, easing modes (Linear, Smooth, Ease in,
