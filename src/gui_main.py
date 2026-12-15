@@ -28,8 +28,14 @@ def main(argv: list[str] | None = None) -> int:
     # relative import with no known parent package".
     from src.gui.main_window import MainWindow
     from src.gui.theme import apply_theme
+    from src.gui.window_chrome import app_icon, set_app_user_model_id
 
+    # Stable taskbar identity before any window exists, so
+    # Windows groups/pins Cut2Clip under its own icon.
+    set_app_user_model_id()
     app = QApplication(list(argv or sys.argv))
+    app.setApplicationName("Cut2Clip")
+    app.setWindowIcon(app_icon())
     apply_theme(app)
     window = MainWindow()
     if "--smoke-test" in (argv or sys.argv):

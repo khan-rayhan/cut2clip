@@ -24,6 +24,7 @@ from ..keyframe_editor import KeyframePoint, TimelineWidget
 from ..keyframes import interpolate_keyframes, upsert_keyframe
 from .preview import ClipPreview
 from .theme import logo_pixmap
+from .window_chrome import app_icon, apply_dwm_titlebar
 from .workers import (AppDownloadWorker, AppUpdateCheckWorker, ClipsWorker,
                       DeviceDetectWorker, LiveWorker, ProbeWorker,
                       TaskWorker, VodClipWorker, YtDlpCheckWorker,
@@ -144,7 +145,9 @@ class MainWindow(QMainWindow):
     def __init__(self, settings_org: str = ORG, settings_app: str = APP):
         super().__init__()
         self.setWindowTitle(f"Cut2Clip v{__version__} — Shorts/Reels clips")
-        self.resize(860, 900)
+        self.setWindowIcon(app_icon())
+        self.resize(880, 900)
+        self.setMinimumSize(760, 640)
         self.setAcceptDrops(True)
         self.settings = QSettings(settings_org, settings_app)
         self._workers: list = []
@@ -172,6 +175,7 @@ class MainWindow(QMainWindow):
         # Update checks: run once, silently, shortly after the window
         # is first shown (never in tests, which never show it).
         self._update_check_started = False
+        self._dwm_applied = False
         self._ytdlp_latest: str | None = None
         # VOD batch cancel state.
         self._current_vod_worker = None
@@ -216,6 +220,9 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
         super().showEvent(event)
+        if not self._dwm_applied:
+            self._dwm_applied = True
+            apply_dwm_titlebar(self)
         if not self._update_check_started:
             self._update_check_started = True
             # Silent background checks, a few seconds after launch so
@@ -304,8 +311,8 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         layout = QVBoxLayout(central)
-        layout.setSpacing(10)
-        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(12)
+        layout.setContentsMargins(18, 16, 18, 12)
 
         self.hero_label = QLabel()
         self.hero_label.setObjectName("hero")
@@ -325,7 +332,7 @@ class MainWindow(QMainWindow):
         # sits right under the logo, like in the original lockup.
         header = QVBoxLayout()
         header.setSpacing(0)
-        header.setContentsMargins(0, 0, 0, 0)
+        header.setContentsMargins(4, 0, 0, 2)
         header.addWidget(self.hero_label)
         header.addWidget(self.tagline_label)
         layout.addLayout(header)
@@ -972,7 +979,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.settings_tab)
 
         nav_row = QHBoxLayout()
-        nav_row.setSpacing(10)
+        nav_row.setSpacing(12)
+        nav_row.setContentsMargins(0, 0, 0, 0)
         nav_row.addWidget(self.nav_list)
         nav_row.addWidget(self.pages, 1)
         layout.addLayout(nav_row)

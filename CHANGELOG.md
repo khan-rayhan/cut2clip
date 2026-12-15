@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+- Professional window chrome: the title bar, taskbar and
+  Alt-Tab now show the Cut2Clip icon at every size (Qt never
+  set a window icon before, so Windows showed a generic
+  glyph), the app registers a stable AppUserModelID so the
+  taskbar groups and pins it under its own icon, and on
+  Windows 11 the caption bar matches the app (cream with
+  plum text, soft peach border, rounded corners) instead of
+  the default dark strip. Window margins and header alignment
+  were tidied to match. Takes effect in the next release.
+
 ### Fixed
 - Windows no longer shows a blank publisher for the app: the
   exe now carries a version resource (company, product, file
