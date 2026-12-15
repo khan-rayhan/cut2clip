@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Changed
+- Cleaner keyframe live preview: the panel is now just a
+  borderless lilac Source stage (crop outlined, outside dimmed)
+  over an Output stage, one small label each with the framing
+  values muted beside Output -- no title, crosshair, helper
+  text or duplicate "Preview at" row. Play, the time scrubber
+  and a current / total time readout sit in one tidy transport
+  row under the panel.
 - Keyframe editor UI polish: tidy title/hint, equal detail
   columns with taller centred controls, compact keyframe list
   (no giant empty area), equal buttons, and a wider lilac

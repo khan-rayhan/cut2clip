@@ -92,3 +92,31 @@ def test_editor_layout_polished_no_clipping(app):
         assert geo.bottom() <= widget.height(), control
     assert widget.live_preview.width() >= 240
     widget.close()
+
+
+def test_live_preview_clean_transport(app):
+    widget = TimelineWidget(max_time=20.0)
+    widget.add_keyframe(KeyframePoint(0.0, -0.3, 1.0))
+    widget.add_keyframe(KeyframePoint(
+        10.0, 0.35, 1.6, y=-0.1, easing="smooth", hold=1.0))
+    widget.resize(980, 620)
+    widget.show()
+    app.processEvents()
+    # One tidy transport: short Play, scrubber, current/total.
+    assert widget.preview_play_button.text() == "Play"
+    widget.preview_time_spin.setValue(7.5)
+    assert widget.preview_time_label.text() == "7.5 / 20.0s"
+    widget.toggle_preview_play()
+    assert widget.preview_play_button.text() == "Pause"
+    widget.toggle_preview_play()
+    assert widget.preview_play_button.text() == "Play"
+    # No duplicate "Preview at" row cluttering the editor.
+    assert not widget.preview_time_spin.isVisible()
+    assert not widget.preview_label.isVisible()
+    # Transport stays inside the panel width, nothing clipped.
+    panel_right = widget.live_preview.geometry().right()
+    for control in (widget.preview_play_button,
+                    widget.preview_scrub,
+                    widget.preview_time_label):
+        assert control.geometry().right() <= panel_right + 2
+    widget.close()

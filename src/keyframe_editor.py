@@ -23,7 +23,7 @@ from typing import List
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient,
-                           QPainter, QPen)
+                           QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QGridLayout,
                                QHBoxLayout, QLabel, QListWidget,
                                QPushButton, QSizePolicy, QSlider, QSpinBox,
@@ -223,7 +223,7 @@ class _LivePreviewCanvas(QWidget):
         self.framing = (0.0, 0.0, 1.0)  # x, y, zoom
         self.aspect = 9.0 / 16.0
         self.time = 0.0
-        self.setMinimumSize(264, 372)
+        self.setMinimumSize(264, 360)
         self.setAccessibleName("Keyframe live preview")
         self.setAccessibleDescription(
             "Clip frame with the current framing crop outlined; "
@@ -243,19 +243,49 @@ class _LivePreviewCanvas(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
+        """Clean panel: Source, then Output, nothing else.
+
+        One small-caps label per stage, the framing values muted
+        beside Output, no borders, crosshair or helper text --
+        the transport row under the panel owns play/scrub/time.
+        """
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        painter.setBrush(QColor(237, 233, 250))  # lilac clay panel
-        painter.setPen(QPen(QColor(255, 255, 255), 3))
-        painter.drawRoundedRect(2, 2, w - 4, h - 4, 16, 16)
-        # Source frame area: 16:9-ish box centred in the panel.
-        margin = 14
+        x, y, zoom = self.framing
+        # Soft lilac clay panel, borderless.
+        painter.setBrush(QColor(241, 237, 251))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(0, 0, w, h, 20, 20)
+
+        margin = 16
         box_w = w - 2 * margin
+        label_h = 18
+        gap = 14
+
+        def label(text, top, right=""):
+            painter.setPen(QColor(139, 116, 168))
+            painter.setFont(QFont("Nunito", 8, QFont.Weight.Bold))
+            painter.drawText(margin, top, box_w, label_h,
+                             Qt.AlignmentFlag.AlignLeft
+                             | Qt.AlignmentFlag.AlignVCenter, text)
+            if right:
+                painter.setFont(QFont("Nunito", 8))
+                painter.drawText(margin, top, box_w, label_h,
+                                 Qt.AlignmentFlag.AlignRight
+                                 | Qt.AlignmentFlag.AlignVCenter, right)
+
+        def rounded_clip(rect, radius=12):
+            path = QPainterPath()
+            path.addRoundedRect(rect, radius, radius)
+            painter.setClipPath(path)
+
+        # --- Source -------------------------------------------------
+        label("SOURCE", 10, f"{self.time:.1f}s")
         box_h = int(box_w * 9 / 16)
-        box = QRectF(margin, 42, box_w, box_h)
+        box = QRectF(margin, 10 + label_h + 4, box_w, box_h)
         painter.save()
-        painter.setClipRect(box)
+        rounded_clip(box)
         if self.has_frame:
             painter.drawImage(box, self._image)
             src_w, src_h = self._image.width(), self._image.height()
@@ -265,24 +295,23 @@ class _LivePreviewCanvas(QWidget):
             grad.setColorAt(0.55, QColor(196, 168, 214))
             grad.setColorAt(1.0, QColor(107, 85, 133))
             painter.fillRect(box, grad)
-            painter.setBrush(QColor(255, 247, 239, 200))
+            painter.setBrush(QColor(255, 247, 239, 170))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawEllipse(box.center().x() - 34,
-                                box.center().y() - 52, 68, 68)
-            painter.setBrush(QColor(194, 46, 99, 220))
-            painter.drawRoundedRect(box.center().x() - 52,
-                                    box.center().y() + 22, 104, 64,
-                                    24, 24)
+            painter.drawEllipse(box.center().x() - 30,
+                                box.center().y() - 46, 60, 60)
+            painter.setBrush(QColor(194, 46, 99, 200))
+            painter.drawRoundedRect(box.center().x() - 46,
+                                    box.center().y() + 20, 92, 56,
+                                    22, 22)
             src_w, src_h = 1920, 1080
-        x, y, zoom = self.framing
         rx, ry, rw, rh = framing_rect(src_w, src_h, self.aspect,
                                       x, y, zoom)
         crop = QRectF(box.x() + rx / src_w * box.width(),
                       box.y() + ry / src_h * box.height(),
                       rw / src_w * box.width(),
                       rh / src_h * box.height())
-        # Dim outside the crop, outline it, mark its centre.
-        painter.setBrush(QColor(30, 16, 48, 150))
+        # Dim outside the crop; one clean pink outline.
+        painter.setBrush(QColor(30, 16, 48, 120))
         painter.setPen(Qt.PenStyle.NoPen)
         for rect in (QRectF(box.x(), box.y(), box.width(),
                             crop.y() - box.y()),
@@ -296,21 +325,21 @@ class _LivePreviewCanvas(QWidget):
             if rect.width() > 0 and rect.height() > 0:
                 painter.drawRect(rect)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(194, 46, 99), 3))
+        painter.setPen(QPen(QColor(194, 46, 99), 2.5))
         painter.drawRoundedRect(crop, 8, 8)
-        painter.setPen(QPen(QColor(255, 255, 255), 2))
-        cx, cy = crop.center().x(), crop.center().y()
-        painter.drawLine(int(cx - 8), int(cy), int(cx + 8), int(cy))
-        painter.drawLine(int(cx), int(cy - 8), int(cx), int(cy + 8))
         painter.restore()
-        # Output preview: the cropped region itself, large.
-        out_top = int(box.bottom()) + 38
-        out_h = max(60, h - out_top - 52)
-        out_w = min(box_w, int(out_h * self.aspect))
+
+        # --- Output -------------------------------------------------
+        out_label_top = int(box.bottom()) + gap
+        label("OUTPUT", out_label_top,
+              f"X {x:+.0%}  Y {y:+.0%}  {zoom:.0%}")
+        out_top = out_label_top + label_h + 4
+        avail_h = max(60, h - out_top - margin)
+        out_w = min(box_w, int(avail_h * self.aspect))
         out_h = int(out_w / self.aspect)
         out = QRectF((w - out_w) / 2, out_top, out_w, out_h)
         painter.save()
-        painter.setClipRect(out)
+        rounded_clip(out, 14)
         if self.has_frame:
             painter.drawImage(out, self._image,
                               QRectF(rx, ry, rw, rh))
@@ -320,25 +349,6 @@ class _LivePreviewCanvas(QWidget):
             grad.setColorAt(1.0, QColor(194, 46, 99))
             painter.fillRect(out, grad)
         painter.restore()
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(255, 255, 255), 2))
-        painter.drawRoundedRect(out, 10, 10)
-        painter.setPen(QColor(74, 44, 109))
-        painter.setFont(QFont("Nunito", 9, QFont.Weight.Bold))
-        painter.drawText(margin, int(box.bottom()) + 8, box_w, 18,
-                         Qt.AlignmentFlag.AlignCenter, "Output")
-        painter.setPen(QColor(74, 44, 109))
-        painter.setFont(QFont("Nunito", 10, QFont.Weight.Bold))
-        painter.drawText(margin, 12, box_w, 22,
-                         Qt.AlignmentFlag.AlignCenter,
-                         f"Live preview  {self.time:.1f}s")
-        painter.setFont(QFont("Nunito", 9))
-        painter.drawText(margin, h - 46, box_w, 40,
-                         Qt.AlignmentFlag.AlignCenter
-                         | Qt.TextFlag.TextWordWrap,
-                         f"X {x:+.0%}   Y {y:+.0%}   Zoom {zoom:.0%}"
-                         + ("" if self.has_frame
-                            else "\n(select a clip for its frame)"))
         painter.end()
         super().paintEvent(event)
 
@@ -473,25 +483,21 @@ class TimelineWidget(QWidget):
         self.mode_combo.currentIndexChanged.connect(
             self._on_detail_edited)
 
-        # Interpolation preview at a chosen time.
-        preview_row = QHBoxLayout()
-        preview_row.setSpacing(8)
-        preview_caption = QLabel("Preview at")
-        preview_caption.setObjectName("option")
-        preview_row.addWidget(preview_caption)
+        # Preview time state. The live-preview transport row
+        # (play / scrubber / time) is the only visible control;
+        # the spin/label stay as the synced state + accessible
+        # values, not as a duplicate row in the editor.
         self.preview_time_spin = _spin(
             0, self._max_time, 0, "s",
             "Preview time in seconds", step=0.1, decimals=2)
+        self.preview_time_spin.setParent(self)
+        self.preview_time_spin.hide()
         self.preview_time_spin.valueChanged.connect(
             lambda _v: self._refresh_preview())
-        self.preview_time_spin.setFixedWidth(112)
-        preview_row.addWidget(self.preview_time_spin)
-        self.preview_label = QLabel("")
-        self.preview_label.setObjectName("muted")
+        self.preview_label = QLabel("", self)
         self.preview_label.setAccessibleName(
             "Interpolated framing preview values")
-        preview_row.addWidget(self.preview_label, 1)
-        layout.addLayout(preview_row)
+        self.preview_label.hide()
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -522,17 +528,22 @@ class TimelineWidget(QWidget):
         buttons.addWidget(self.apply_button)
         layout.addLayout(buttons)
 
-        # Live preview panel beside the editor: frame + crop,
-        # play the animation, scrub the preview time.
+        # Live preview beside the editor: clean Source/Output
+        # panel with one tidy transport row under it --
+        # Play, scrubber, current / total time.
         preview_panel = QVBoxLayout()
-        preview_panel.setSpacing(10)
+        preview_panel.setContentsMargins(0, 0, 0, 0)
+        preview_panel.setSpacing(8)
         self.live_preview = _LivePreviewCanvas(self)
         preview_panel.addWidget(self.live_preview, 1)
         play_row = QHBoxLayout()
-        play_row.setSpacing(8)
+        play_row.setContentsMargins(2, 0, 2, 0)
+        play_row.setSpacing(10)
         self.preview_play_button = self._button(
-            "Play preview", "Play the keyframe framing animation",
+            "Play", "Play the keyframe framing animation",
             self.toggle_preview_play)
+        self.preview_play_button.setMinimumWidth(84)
+        self.preview_play_button.setFixedWidth(84)
         play_row.addWidget(self.preview_play_button)
         self.preview_scrub = QSlider(Qt.Orientation.Horizontal)
         self.preview_scrub.setAccessibleName("Preview time scrubber")
@@ -541,10 +552,17 @@ class TimelineWidget(QWidget):
         self.preview_scrub.valueChanged.connect(
             lambda v: self.preview_time_spin.setValue(v / 10.0))
         play_row.addWidget(self.preview_scrub, 1)
+        self.preview_time_label = QLabel("0.0 / 0.0s")
+        self.preview_time_label.setObjectName("muted")
+        self.preview_time_label.setAccessibleName("Preview time")
+        self.preview_time_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight
+            | Qt.AlignmentFlag.AlignVCenter)
+        self.preview_time_label.setFixedWidth(72)
+        play_row.addWidget(self.preview_time_label)
         preview_panel.addLayout(play_row)
         self.live_preview.setFixedWidth(264)
-        self.preview_play_button.setFixedWidth(136)
-        self.preview_scrub.setMinimumWidth(104)
+        self.preview_scrub.setMinimumWidth(64)
         outer.addLayout(preview_panel)
         self._preview_timer = QTimer(self)
         self._preview_timer.setInterval(50)
@@ -670,6 +688,8 @@ class TimelineWidget(QWidget):
             self.preview_scrub.blockSignals(True)
             self.preview_scrub.setValue(int(round(t * 10)))
             self.preview_scrub.blockSignals(False)
+            self.preview_time_label.setText(
+                f"{t:.1f} / {self._max_time:.1f}s")
 
     def set_preview_frame(self, image) -> None:
         """Show this clip frame in the live preview panel."""
@@ -683,19 +703,19 @@ class TimelineWidget(QWidget):
     def toggle_preview_play(self) -> None:
         if self._preview_timer.isActive():
             self._preview_timer.stop()
-            self.preview_play_button.setText("Play preview")
+            self.preview_play_button.setText("Play")
             return
         if self.preview_time_spin.value() >= self._max_time:
             self.preview_time_spin.setValue(self._min_time)
         self._preview_timer.start()
-        self.preview_play_button.setText("Pause preview")
+        self.preview_play_button.setText("Pause")
 
     def _advance_preview(self, dt: float) -> None:
         t = self.preview_time_spin.value() + dt
         if t >= self._max_time:
             self.preview_time_spin.setValue(self._max_time)
             self._preview_timer.stop()
-            self.preview_play_button.setText("Play preview")
+            self.preview_play_button.setText("Play")
         else:
             self.preview_time_spin.setValue(t)
 
