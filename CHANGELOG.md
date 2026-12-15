@@ -3,6 +3,20 @@
 ## [Unreleased]
 
 ### Changed
+- Make Clips is now a clean step-by-step wizard, one job per
+  page instead of one long scroll: 1 Source (live /
+  pre-recorded link or file), 2 Detect (highlight windows),
+  3 Frame (preview, shift/zoom, keyframe editor, manual
+  video + webcam frames), 4 Caption (style and custom look),
+  5 Effects (effects, music, thumbnail/audio), 6 Export
+  (render, progress, finished clips). A numbered step
+  indicator sits on top with Back / Next below; Next stays
+  locked until a source is set and highlight windows are
+  found, Detect jumps straight to step 2 when windows arrive,
+  and every control keeps its existing wiring. The
+  Claymorphism theme is unchanged; Live Monitor and Settings
+  stay as they were.
+### Changed
 - Keyframe editor UI tidy: buttons are now grouped into three
   even rows (main actions with a wider Apply, edit tools, and
   preset moves under their own label) with equal heights,

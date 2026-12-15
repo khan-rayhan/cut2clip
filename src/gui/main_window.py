@@ -299,8 +299,11 @@ class MainWindow(QMainWindow):
         title label)."""
         panel = QWidget()
         panel.setObjectName("panel")
-        variants = {"1 — Source": "peach", "2 — Style": "blue",
-                    "3 — Review": "mint", "4 — Finished clips": "lilac",
+        variants = {"1 — Source": "peach", "2 — Detect": "blue",
+                    "3 — Frame": "mint", "4 — Caption": "lilac",
+                    "5 — Effects": "peach", "6 — Export": "blue",
+                    "2 — Style": "blue", "3 — Review": "mint",
+                    "4 — Finished clips": "lilac",
                     "Settings": "blue", "Device & GPU": "mint",
                     "Updates": "lilac"}
         panel.setProperty("variant", variants.get(title, "peach"))
@@ -584,6 +587,7 @@ class MainWindow(QMainWindow):
         # Step 2 — Style: caption look, cinematic effects, music.
         step3, s3, t3 = self._section("2 — Style")
         self.step2_panel = step3
+        self._style_layout = s3
         captions_row = QHBoxLayout()
         captions_row.setSpacing(8)
         caption_label = QLabel("Captions:")
@@ -600,6 +604,7 @@ class MainWindow(QMainWindow):
         captions_row.addWidget(self.caption_combo)
         captions_row.addStretch()
         s3.addLayout(captions_row)
+        self._captions_row = captions_row
         # Custom caption controls: only visible when "Custom" is
         # picked. Font, size, text/highlight/outline colours,
         # outline width and glow (ASS blur) — all of it flows into
@@ -695,6 +700,7 @@ class MainWindow(QMainWindow):
         effects_row.addWidget(self.effects_combo)
         effects_row.addStretch()
         s3.addLayout(effects_row)
+        self._effects_row = effects_row
         # Music row: an optional track mixed under the voice.
         music_row = QHBoxLayout()
         music_row.setSpacing(8)
@@ -727,6 +733,7 @@ class MainWindow(QMainWindow):
             "Music level, 0 = silent, 1 = as loud as the voice.")
         music_row.addWidget(self.music_volume_spin)
         s3.addLayout(music_row)
+        self._music_row = music_row
         content_layout.addWidget(step3)
         self._flow_sections.append((step3, t3))
 
@@ -735,6 +742,7 @@ class MainWindow(QMainWindow):
         # is off.
         step4, s4, t4 = self._section("3 — Review")
         self.step3_panel = step4
+        self._review_layout_outer = s4
         # Uniform item sizes: the view skips measuring every item, so
         # long lists stay smooth.
         self.windows_empty_label = QLabel(
@@ -772,6 +780,7 @@ class MainWindow(QMainWindow):
         vod_buttons.addWidget(self.cancel_button)
         vod_buttons.addStretch()
         s4.addLayout(vod_buttons)
+        self._vod_buttons = vod_buttons
         self.vod_progress = QProgressBar()
         self.vod_progress.setVisible(False)
         self.vod_progress.setMaximum(100)
@@ -884,6 +893,8 @@ class MainWindow(QMainWindow):
         extras_row.addWidget(self.extract_audio_button)
         extras_row.addStretch()
         review_layout.addLayout(extras_row)
+        self._extras_row = extras_row
+        self._review_inner_layout = review_layout
         s4.addWidget(self.review_panel)
         content_layout.addWidget(step4)
         self._flow_sections.append((step4, t4))
@@ -951,9 +962,7 @@ class MainWindow(QMainWindow):
         settings_layout.addWidget(updates_panel)
         settings_layout.addStretch()
 
-        content_layout.addStretch()
-        self._scroll.setWidget(content)
-        vod_layout.addWidget(self._scroll)
+        self._build_wizard(vod_layout, content, content_layout)
         self.pages.addWidget(self.vod_tab)
 
         # ---- Tab 1: Live Monitor (unchanged) ----
@@ -1009,6 +1018,186 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready.")
         self.setCentralWidget(central)
         self._apply_accessible_names()
+
+    # ------------------------------------------------------------ wizard
+    _WIZARD_STEPS = ("Source", "Detect", "Frame", "Caption",
+                     "Effects", "Export")
+    _WIZARD_HINTS = (
+        "Paste a live / pre-recorded link, or upload a file, then Detect.",
+        "Tick the moments you want. Preview picks the best windows.",
+        "Set the frame: auto crop, keyframes, or manual video + webcam frames.",
+        "Pick the caption style and language look.",
+        "Effects, background music and thumbnail for the finished clip.",
+        "Render the selected clips and open the finished files.",
+    )
+
+    def _wizard_page(self, panel):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(8, 4, 8, 4)
+        lay.addWidget(panel)
+        lay.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(page)
+        scroll.verticalScrollBar().valueChanged.connect(self.update)
+        return scroll
+
+    def _build_wizard(self, vod_layout, content, content_layout):
+        """Re-home the existing panels into a clean 6-step wizard.
+
+        One job per page; every control keeps its original wiring.
+        Source / finished panels move whole; Style splits into
+        Caption + Effects; Review splits into Detect + Frame, with
+        render controls and finished clips on Export.
+        """
+        # Detach panels from the old single scroll page.
+        for panel, _t in list(self._flow_sections):
+            content_layout.removeWidget(panel)
+            panel.setParent(None)
+        # Split Style -> Caption / Effects rows.
+        for row in (self._captions_row, self._effects_row,
+                    self._music_row):
+            self._style_layout.removeItem(row)
+        self._style_layout.removeWidget(self.caption_custom_panel)
+        # Split Review -> Detect widgets / Frame panel / Export row.
+        for widget in (self.windows_empty_label, self.windows_list,
+                       self.vod_progress):
+            self._review_layout_outer.removeWidget(widget)
+        self._review_layout_outer.removeItem(self._vod_buttons)
+        self._review_layout_outer.removeWidget(self.review_panel)
+        self._review_inner_layout.removeItem(self._extras_row)
+
+        detect_panel, dl, dt = self._section("2 — Detect")
+        dl.addWidget(QLabel("Highlight windows found in your video:"))
+        self.windows_list.setMinimumHeight(240)
+        dl.addWidget(self.windows_empty_label)
+        dl.addWidget(self.windows_list)
+        frame_panel, fl, ft = self._section("3 — Frame")
+        fl.addWidget(self.review_panel)
+        caption_panel, cl, ct = self._section("4 — Caption")
+        cl.addLayout(self._captions_row)
+        cl.addWidget(self.caption_custom_panel)
+        effects_panel, el, et = self._section("5 — Effects")
+        el.addLayout(self._effects_row)
+        el.addLayout(self._music_row)
+        el.addLayout(self._extras_row)
+        export_panel, xl, xt = self._section("6 — Export")
+        finished_title = self.step4_panel.layout().itemAt(0).widget()
+        if finished_title is not None:
+            finished_title.setText("Finished clips")
+        self.outputs_list.setMinimumHeight(220)
+        xl.addLayout(self._vod_buttons)
+        xl.addWidget(self.vod_progress)
+        xl.addWidget(self.step4_panel)
+        # Finished sub-panel keeps its own heading inside Export.
+        panels = [(self.step1_panel, self._flow_sections[0][1]),
+                  (detect_panel, dt), (frame_panel, ft),
+                  (caption_panel, ct), (effects_panel, et),
+                  (export_panel, xt)]
+        self._flow_sections = panels
+        self.wizard_panels = [p for p, _t in panels]
+        for old in (self.step2_panel, self.step3_panel):
+            old.hide()
+            old.deleteLater()
+        content.hide()
+        content.deleteLater()
+
+        # Step indicator: numbered pills, current one primary.
+        indicator = QHBoxLayout()
+        indicator.setSpacing(6)
+        indicator.setContentsMargins(8, 8, 8, 0)
+        self.wizard_step_buttons = []
+        for i, name in enumerate(self._WIZARD_STEPS):
+            btn = QPushButton(f"{i + 1} {name}")
+            btn.setObjectName("secondary")
+            btn.setAccessibleName(f"Step {i + 1}: {name}")
+            btn.clicked.connect(lambda _c=False, i=i: self._wizard_jump(i))
+            indicator.addWidget(btn)
+            self.wizard_step_buttons.append(btn)
+        vod_layout.addLayout(indicator)
+
+        self.wizard_stack = QStackedWidget()
+        for panel, _t in panels:
+            self.wizard_stack.addWidget(self._wizard_page(panel))
+        self._scroll = self.wizard_stack.widget(0)
+        vod_layout.addWidget(self.wizard_stack, 1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        footer.setContentsMargins(8, 0, 8, 8)
+        self.wizard_back_button = QPushButton("← Back")
+        self.wizard_back_button.setObjectName("secondary")
+        self.wizard_back_button.clicked.connect(
+            lambda: self._wizard_go(self.wizard_stack.currentIndex() - 1))
+        footer.addWidget(self.wizard_back_button)
+        self.wizard_hint_label = QLabel()
+        self.wizard_hint_label.setObjectName("muted")
+        self.wizard_hint_label.setWordWrap(True)
+        footer.addWidget(self.wizard_hint_label, 1)
+        self.wizard_next_button = QPushButton("Next →")
+        self.wizard_next_button.setObjectName("primary")
+        self.wizard_next_button.clicked.connect(
+            lambda: self._wizard_go(self.wizard_stack.currentIndex() + 1))
+        footer.addWidget(self.wizard_next_button)
+        vod_layout.addLayout(footer)
+
+        self.url_edit.textChanged.connect(lambda _t: self._refresh_wizard())
+        self.windows_list.model().rowsInserted.connect(
+            lambda *_a: self._refresh_wizard())
+        self.windows_list.model().rowsRemoved.connect(
+            lambda *_a: self._refresh_wizard())
+        self._refresh_wizard()
+
+    def _wizard_valid(self, step: int) -> bool:
+        if step == 0:
+            return bool(self.url_edit.text().strip())
+        if step == 1:
+            return self.windows_list.count() > 0 or \
+                self.outputs_list.count() > 0
+        return True
+
+    def _wizard_go(self, step: int) -> None:
+        step = max(0, min(step, len(self._WIZARD_STEPS) - 1))
+        self.wizard_stack.setCurrentIndex(step)
+        self._scroll = self.wizard_stack.widget(step)
+        self._refresh_wizard()
+
+    def _wizard_jump(self, step: int) -> None:
+        current = self.wizard_stack.currentIndex()
+        if step <= current or all(
+                self._wizard_valid(s) for s in range(step)):
+            self._wizard_go(step)
+        else:
+            self.statusBar().showMessage(
+                "Finish the earlier step first: "
+                + self._WIZARD_HINTS[
+                    next(s for s in range(step)
+                         if not self._wizard_valid(s))])
+
+    def _refresh_wizard(self) -> None:
+        if not hasattr(self, "wizard_stack"):
+            return
+        step = self.wizard_stack.currentIndex()
+        self._refresh_windows_empty_state()
+        for i, btn in enumerate(self.wizard_step_buttons):
+            btn.setObjectName("primary" if i == step else "secondary")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        self.wizard_back_button.setEnabled(step > 0)
+        last = step == len(self._WIZARD_STEPS) - 1
+        self.wizard_next_button.setEnabled(
+            not last and self._wizard_valid(step))
+        self.wizard_next_button.setText("Next →")
+        hint = self._WIZARD_HINTS[step]
+        if step == 0 and not self._wizard_valid(0):
+            hint += "  (Next unlocks once a link or file is set.)"
+        if step == 1 and not self._wizard_valid(1):
+            hint += "  (Press Detect on step 1 first.)"
+        self.wizard_hint_label.setText(hint)
 
     def _apply_accessible_names(self) -> None:
         """ECC Minor: every interactive control gets an accessible
@@ -1256,6 +1445,8 @@ class MainWindow(QMainWindow):
         self.process_button.setEnabled(bool(windows))
         self.auto_button.setEnabled(bool(windows))
         self.statusBar().showMessage(f"{len(windows)} highlight windows found.")
+        if windows and hasattr(self, "wizard_stack"):
+            self._wizard_go(1)
         # Detect ran no transcription, so the backend line resolves
         # the current Device setting (never a stale earlier run).
         self._update_active_backend(from_run=False)

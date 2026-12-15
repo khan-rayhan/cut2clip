@@ -1,8 +1,7 @@
 """The main window has a left sidebar (Make Clips, Live Monitor,
 Settings — horizontal labels, listed vertically) switching a
-QStackedWidget; the flow page is one scrollable page with four
-numbered sections in order (Source, Style, Review, Finished
-clips), and all settings-related options live on their own
+QStackedWidget; the flow page is a six-step wizard (Source, Detect, Frame,
+Caption, Effects, Export), one job per page, and all settings-related options live on their own
 Settings page. Runs offscreen.
 """
 
@@ -75,10 +74,8 @@ def test_flow_sections_in_order(app):
     window = _window()
     titles = [title.text() for _panel, title in window._flow_sections]
     assert titles == [
-        "1 — Source",
-        "2 — Style",
-        "3 — Review",
-        "4 — Finished clips",
+        "1 — Source", "2 — Detect", "3 — Frame",
+        "4 — Caption", "5 — Effects", "6 — Export",
     ]
     # Every section is a glass panel with the same objectName.
     for panel, _title in window._flow_sections:
@@ -88,11 +85,10 @@ def test_flow_sections_in_order(app):
 
 def test_flow_page_is_scrollable(app):
     window = _window()
-    scroll = window._scroll
-    assert scroll.widgetResizable()
-    # The page is taller than the window, so it scrolls: the
-    # content's preferred height exceeds the window height.
-    assert scroll.widget().sizeHint().height() > window.height()
+    # Each wizard step page scrolls on its own.
+    for i in range(window.wizard_stack.count()):
+        scroll = window.wizard_stack.widget(i)
+        assert scroll.widgetResizable()
     window.close()
 
 
