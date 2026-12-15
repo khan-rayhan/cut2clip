@@ -22,7 +22,7 @@ import tempfile
 import cv2
 import numpy as np
 
-from .keyframes import interpolate_keyframes
+from .keyframes import interpolate_framing, interpolate_keyframes
 
 OUT_W, OUT_H = 1080, 1920
 SPLIT_TOP_FRAC = 0.55  # top part of a split-screen frame
@@ -348,7 +348,7 @@ class Framer:
         # of the crop width (-1..1) and zoom in by this factor (>=1).
         self.offset_frac = max(-1.0, min(1.0, float(offset_frac)))
         self.zoom = max(1.0, float(zoom))
-        # Manual keyframes: [(time_s, offset_frac, zoom)] in
+        # Manual keyframes: [(time_s, offset_frac, zoom, ...)] in
         # clip-relative seconds — time-varying framing interpolated
         # between the points, anchored at the slider values at t=0.
         self.keyframes = sorted(keyframes or [])
@@ -443,14 +443,21 @@ class Framer:
         return interpolate_keyframes(self.keyframes, t,
                                      self.offset_frac, self.zoom)
 
+    def _framing_xyz_at(self, t: float):
+        """(x offset, y offset, zoom) at clip time ``t``."""
+        return interpolate_framing(self.keyframes, t,
+                                   self.offset_frac, self.zoom)
+
     def _reframe_frame(self, frame: np.ndarray, t: float) -> np.ndarray:
-        offset, zoom = self._framing_at(t)
+        offset, y_offset, zoom = self._framing_xyz_at(t)
         cx = self._center_at(t) + offset * self.crop_w
         if self.layout == "single":
             cw = max(2, int(round(self.crop_w / zoom)))
             ch = max(2, int(round(self.crop_h / zoom)))
             x = crop_x_for_center(self.w, cw, cx)
-            y = (self.h - ch) // 2
+            y = max(0, min(self.h - ch,
+                           int(round((self.h - ch) / 2
+                                     + y_offset * ch))))
             crop = frame[y:y + ch, x:x + cw]
             return cv2.resize(crop, (self.out_w, self.out_h))
         # Split-screen: content on top, speaker on the bottom.
@@ -461,7 +468,8 @@ class Framer:
         cw = max(2, int(round(crop_w / zoom)))
         ch = max(2, int(round(crop_h / zoom)))
         x = crop_x_for_center(self.w, cw, cx)
-        y = (self.h - ch) // 2
+        y = max(0, min(self.h - ch,
+                       int(round((self.h - ch) / 2 + y_offset * ch))))
         speaker = cv2.resize(frame[y:y + ch, x:x + cw],
                              (self.out_w, bottom_h))
         return np.vstack([content, speaker])

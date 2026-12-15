@@ -21,7 +21,7 @@ from .. import (__version__, audio_separation, captions, device_info,
                 thumbnail, updates)
 from ..hotkeys import DEFAULT_HOTKEY, HotkeyManager
 from ..keyframe_editor import KeyframePoint, TimelineWidget
-from ..keyframes import interpolate_keyframes, upsert_keyframe
+from ..keyframes import interpolate_framing, upsert_keyframe
 from .preview import ClipPreview
 from .theme import logo_pixmap
 from .window_chrome import app_icon, apply_dwm_titlebar
@@ -840,6 +840,8 @@ class MainWindow(QMainWindow):
         self.keyframe_timeline = TimelineWidget(max_time=40.0)
         self.keyframe_timeline.keyframes_changed.connect(
             self._on_timeline_keyframes)
+        self.keyframe_timeline.apply_requested.connect(
+            self._on_apply_keyframes)
         review_layout.addWidget(self.keyframe_timeline)
         # Finished-clip extras: a thumbnail frame and the audio
         # tracks (full/voice/music) beside the selected clip.
@@ -1543,7 +1545,12 @@ class MainWindow(QMainWindow):
         sliders (dragging at nearly the same time moves it)."""
         t = self.preview.position_s
         offset, zoom = self._slider_framing()
-        self._keyframes = upsert_keyframe(self._keyframes, t, offset, zoom)
+        editor = self.keyframe_timeline
+        self._keyframes = upsert_keyframe(
+            self._keyframes, t, offset, zoom,
+            y=editor.y_spin.value() / 100.0,
+            easing=editor.mode_combo.currentData(),
+            hold=editor.hold_spin.value())
         self._update_keyframe_ui()
         self.statusBar().showMessage(
             f"Keyframe {len(self._keyframes)} set at {t:.1f}s "
@@ -1554,11 +1561,15 @@ class MainWindow(QMainWindow):
         versa); the keyframe lands at the playhead, starting from
         the framing already in effect there."""
         t = self.preview.position_s
-        base_offset, base_zoom = interpolate_keyframes(
-            self._keyframes, t, *self._slider_framing())
+        slider_offset, slider_zoom = self._slider_framing()
+        base_offset, base_y, base_zoom = interpolate_framing(
+            self._keyframes, t, slider_offset, slider_zoom)
         new_offset = max(-1.0, min(1.0, base_offset - dx_frac))
+        editor = self.keyframe_timeline
         self._keyframes = upsert_keyframe(
-            self._keyframes, t, new_offset, base_zoom)
+            self._keyframes, t, new_offset, base_zoom, y=base_y,
+            easing=editor.mode_combo.currentData(),
+            hold=editor.hold_spin.value())
         self._update_keyframe_ui()
         self.statusBar().showMessage(
             f"Keyframe {len(self._keyframes)} set at {t:.1f}s "
@@ -1594,7 +1605,8 @@ class MainWindow(QMainWindow):
             timeline.default_offset = offset
             timeline.default_zoom = zoom
             timeline.set_keyframes(
-                [KeyframePoint(t, o, z) for t, o, z in self._keyframes])
+                [KeyframePoint.from_tuple(kf)
+                 for kf in self._keyframes])
 
     # ------------------------------------------------------------ music
 
@@ -1806,6 +1818,15 @@ class MainWindow(QMainWindow):
     def _on_timeline_keyframes(self, points) -> None:
         self._keyframes = sorted(p.as_tuple() for p in points)
         self._update_keyframe_ui()
+
+    def _on_apply_keyframes(self) -> None:
+        """Editor Apply: re-render with the keyframe set."""
+        if self.reframe_button.isEnabled():
+            self._on_reframe()
+        else:
+            self.statusBar().showMessage(
+                "Select a finished VOD clip first, then apply "
+                "keyframes to re-render it.")
 
     def _selected_clip_path(self) -> str | None:
         item = self.outputs_list.currentItem()

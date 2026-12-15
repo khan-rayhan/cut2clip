@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- Extended keyframe editor in Review: a detail list (time, X/Y
+  shift, zoom, easing mode, hold), edit controls for the
+  selected keyframe, easing modes (Linear, Smooth, Ease in,
+  Ease out, Ease in-out), per-keyframe hold duration,
+  Duplicate/Delete/Reset, an interpolation preview at any
+  time, and Apply to re-render. Y shift and easing/hold are
+  honoured by the re-render framing; older 3-value keyframes
+  keep working unchanged.
 - Repository security automation: Dependabot now opens weekly
   update pull requests for Python dependencies and GitHub
   Actions, and a CodeQL workflow scans the Python code on

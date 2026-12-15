@@ -215,7 +215,7 @@ def test_keyframe_drag_sets_keyframe_at_playhead(app):
     QTest.mousePress(area, Qt.MouseButton.LeftButton, pos=QPoint(start_x, y))
     QTest.mouseRelease(area, Qt.MouseButton.LeftButton, pos=QPoint(end_x, y))
     assert len(window._keyframes) == 1
-    time_s, offset, zoom = window._keyframes[0]
+    time_s, offset, zoom = window._keyframes[0][:3]
     # Dragged left by 40% of the width: the crop pans right by
     # the same fraction.
     assert abs(offset - 0.4) < 0.01, f"offset {offset}"
