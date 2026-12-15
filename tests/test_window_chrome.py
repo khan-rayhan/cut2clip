@@ -52,7 +52,7 @@ def test_main_window_has_icon():
     try:
         assert not window.windowIcon().isNull()
         from src import __version__
-        assert window.windowTitle() == f"Cut2Clip v{__version__} — Shorts/Reels clips"
+        assert window.windowTitle() == f"Cut2Clip v{__version__}"
         assert window.minimumWidth() >= 700
     finally:
         window.close()

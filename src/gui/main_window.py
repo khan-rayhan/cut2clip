@@ -144,7 +144,7 @@ class _FontComboBox(QFontComboBox):
 class MainWindow(QMainWindow):
     def __init__(self, settings_org: str = ORG, settings_app: str = APP):
         super().__init__()
-        self.setWindowTitle(f"Cut2Clip v{__version__} — Shorts/Reels clips")
+        self.setWindowTitle(f"Cut2Clip v{__version__}")
         self.setWindowIcon(app_icon())
         self.resize(880, 900)
         self.setMinimumSize(760, 640)
