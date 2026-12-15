@@ -26,6 +26,10 @@ on:
 
 permissions:
   contents: write
+  # For the build-provenance attestation below (SLSA): proves
+  # the installer was built by this workflow from this commit.
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -82,6 +86,27 @@ jobs:
           "$hash  $($exe.Name)" | Out-File -Encoding ascii "$($exe.FullName).sha256"
           Get-Content "$($exe.FullName).sha256"
 
+      # SLSA build-provenance attestation: a signed statement
+      # (Sigstore) binding the installer to this repo, commit
+      # and workflow run. Verify with:
+      #   gh attestation verify Cut2Clip-Setup-<version>.exe \
+      #     --repo khan-rayhan/cut2clip
+      - name: Attest installer build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: installer\Cut2Clip-Setup-*.exe
+
+      # SBOM (SPDX JSON) listing the Python dependencies that
+      # went into the build, published beside the installer.
+      - name: Generate dependency SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          file: requirements.txt
+          format: spdx-json
+          output-file: installer\Cut2Clip-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
@@ -89,6 +114,7 @@ jobs:
           path: |
             installer\Cut2Clip-Setup-*.exe
             installer\Cut2Clip-Setup-*.exe.sha256
+            installer\Cut2Clip-sbom.spdx.json
 
       - name: Attach installer to a Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -97,3 +123,4 @@ jobs:
           files: |
             installer\Cut2Clip-Setup-*.exe
             installer\Cut2Clip-Setup-*.exe.sha256
+            installer\Cut2Clip-sbom.spdx.json
