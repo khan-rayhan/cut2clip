@@ -138,3 +138,23 @@ def test_preview_scrubber_long_and_clean(app):
     assert "sub-page" in style and "add-page" in style
     assert widget.preview_scrub.minimumHeight() >= 28
     widget.close()
+
+
+def test_apply_button_primary_pink_contrast(app):
+    from collections import Counter
+    widget = TimelineWidget(max_time=20.0)
+    widget.resize(980, 620)
+    widget.show()
+    app.processEvents()
+    style = widget.apply_button.styleSheet()
+    # Proper primary pink + white text, all states styled --
+    # not washed-out white-on-cream.
+    assert "#C22E63" in style and "#FFFFFF" in style
+    for state in (":hover", ":pressed", ":disabled"):
+        assert state in style
+    img = widget.apply_button.grab().toImage()
+    colours = Counter(
+        img.pixelColor(x, y).name()
+        for x in range(img.width()) for y in range(img.height()))
+    assert colours.most_common(1)[0][0] == "#c22e63"
+    widget.close()

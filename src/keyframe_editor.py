@@ -517,6 +517,23 @@ class TimelineWidget(QWidget):
             "Apply keyframes and re-render the clip",
             self.apply_requested.emit)
         self.apply_button.setObjectName("primary")
+        # Explicit primary styling on the button itself: relying
+        # only on the app theme's QPushButton#primary rule left it
+        # washed-out white-on-cream when the theme was applied
+        # after construction (objectName change not repolished).
+        self.apply_button.setCursor(
+            Qt.CursorShape.PointingHandCursor)
+        self.apply_button.setStyleSheet(
+            "QPushButton { background: #C22E63; color: #FFFFFF;"
+            " border: 3px solid #FFFFFF; border-radius: 18px;"
+            " padding: 9px 20px; font-weight: 800; }"
+            "QPushButton:hover { background: #A82655;"
+            " color: #FFFFFF; border-color: #FFFFFF; }"
+            "QPushButton:pressed { background: #8F1F49;"
+            " color: #FFFFFF; border-color: #FFFFFF; }"
+            "QPushButton:focus { border: 3px solid #4A2C6D; }"
+            "QPushButton:disabled { background: #F3D9E4;"
+            " color: #8A5A72; border-color: #FFFFFF; }")
         # Legacy aliases used by older code/tests.
         self._btn_add = self.add_button
         self._btn_remove = self.delete_button

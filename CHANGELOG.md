@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- Keyframe editor "Apply to re-render" button colour fixed:
+  proper primary pink (#C22E63) with white text and styled
+  hover / pressed / focus / disabled states, instead of the
+  washed-out white-on-cream it could render as.
 - Longer, cleaner keyframe preview scrubber: the live-preview
   panel is wider (336 px) with a compact Play button and time
   readout, so the time scrubber now spans most of the transport
