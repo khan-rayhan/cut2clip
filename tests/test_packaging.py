@@ -118,3 +118,12 @@ def test_installer_version_info_and_stable_appid():
         assert key in text, key
 
 
+
+def test_workflow_publishes_installer_sha256_checksum():
+    """The release workflow must publish a .sha256 beside the
+    installer so downloads can be verified against the build."""
+    wf = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(
+        encoding="utf-8")
+    assert "Write installer SHA-256 checksum" in wf
+    assert "Get-FileHash" in wf and "SHA256" in wf
+    assert wf.count("Cut2Clip-Setup-*.exe.sha256") >= 2

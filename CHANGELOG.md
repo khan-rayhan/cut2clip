@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- The release workflow now publishes a SHA-256 checksum file
+  (`Cut2Clip-Setup-<version>.exe.sha256`) beside the installer
+  on every release, so anyone can verify the download matches
+  the file the workflow built.
+
 ## [1.0.7] - 2026-12-16
 
 ### Added
