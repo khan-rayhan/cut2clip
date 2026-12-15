@@ -11,9 +11,7 @@
   Windows 11 the caption bar matches the app (cream with
   plum text, soft peach border, rounded corners) instead of
   the default dark strip. Window margins and header alignment
-  were tidied to match. The title bar now shows just the app
-  icon and "Cut2Clip v<version>", with no tagline. Takes
-  effect in the next release.
+  were tidied to match. Takes effect in the next release.
 
 ### Fixed
 - Windows no longer shows a blank publisher for the app: the
