@@ -30,6 +30,23 @@ def test_icon_asset_bundled_in_spec():
     assert "app-icon.png" in (ROOT / "cut2clip.spec").read_text()
 
 
+def test_icon_fills_whole_shape_no_blank_space():
+    # The artwork is cropped tight to its bounds: alpha touches
+    # every edge, so no blank padding sits around the shape.
+    from PIL import Image
+    for rel in ("src/gui/app-icon.png", "packaging/icon.png"):
+        im = Image.open(ROOT / rel).convert("RGBA")
+        assert im.getchannel("A").getbbox() == (0, 0, *im.size), rel
+    ico = Image.open(ROOT / "packaging/icon.ico")
+    sizes = set(ico.info.get("sizes", []))
+    assert {(16, 16), (24, 24), (32, 32), (48, 48),
+            (64, 64), (128, 128), (256, 256)} <= sizes
+    assert "SetupIconFile=icon.ico" in (
+        ROOT / "packaging/installer.iss").read_text()
+    assert "packaging\" / \"icon.ico\"" in (
+        ROOT / "cut2clip.spec").read_text()
+
+
 def test_colorref_is_bgr():
     assert window_chrome._colorref("#FFF3E8") == 0xE8F3FF
     assert window_chrome._colorref("#4A2C6D") == 0x6D2C4A

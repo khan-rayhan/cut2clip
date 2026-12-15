@@ -116,7 +116,7 @@ a = Analysis(
 )
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
-# The C2C icon (packaging/icon.ico) is embedded in the exe on
+# The app icon (packaging/icon.ico) is embedded in the exe on
 # Windows; on other platforms PyInstaller ignores it.
 EXE_ICON = str(HERE / "packaging" / "icon.ico") if sys.platform.startswith("win") else None
 

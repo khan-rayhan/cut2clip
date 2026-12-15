@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Changed
+- New app icon: the lilac/mint phone-and-film-strip artwork
+  now fills the whole icon shape with no blank space around
+  it, cropped tight to its bounds. The same artwork is used
+  everywhere — exe, installer, title bar, taskbar and
+  Alt-Tab — as a multi-size icon (16-256 px). Takes effect
+  in the next release.
 - Professional window chrome: the title bar, taskbar and
   Alt-Tab now show the Cut2Clip icon at every size (Qt never
   set a window icon before, so Windows showed a generic

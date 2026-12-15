@@ -2,7 +2,7 @@
 
 The exe already embeds packaging/icon.ico, but Qt never set a
 window icon, so the title bar / taskbar fell back to a generic
-small glyph. This module loads the bundled C2C artwork as a
+small glyph. This module loads the bundled app icon artwork as a
 multi-size QIcon, gives Windows a stable AppUserModelID (so the
 taskbar groups/pins Cut2Clip under its own icon instead of a
 generic Python host), and on Windows 11 asks DWM for a cream
@@ -48,7 +48,7 @@ def _icon_path() -> str:
 
 
 def app_icon() -> QIcon:
-    """Multi-size C2C icon for title bar, taskbar and Alt-Tab."""
+    """Multi-size app icon for title bar, taskbar and Alt-Tab."""
     path = _icon_path()
     if not path:
         return QIcon()
