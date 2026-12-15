@@ -75,3 +75,53 @@ def test_installer_is_english_only():
     assert "LanguageDetectionMethod=none" in text
     assert "{cm:CreateDesktopIcon}" in text
     assert "{cm:LaunchProgram,Cut2Clip}" in text
+
+
+def test_exe_has_version_resource_and_manifest():
+    """SmartScreen/Explorer showed "Unknown publisher": the exe
+    shipped with no version resource and no manifest. The spec
+    must embed both on Windows, with metadata matching the app
+    version."""
+    from src import __version__
+
+    spec = SPEC.read_text(encoding="utf-8")
+    assert "version=EXE_VERSION" in spec
+    assert "manifest=EXE_MANIFEST" in spec
+
+    info = (ROOT / "packaging" / "version_info.txt").read_text(
+        encoding="utf-8")
+    for field in ("CompanyName", "ProductName", "FileDescription",
+                  "FileVersion", "ProductVersion"):
+        assert field in info, field
+    assert "Rayhan Khan" in info and "Cut2Clip" in info
+    assert f"'FileVersion', '{__version__}'" in info
+    tuple_form = "(" + ", ".join(__version__.split(".")) + ", 0)"
+    assert f"filevers={tuple_form}" in info
+
+    manifest = (ROOT / "packaging" / "app.manifest").read_text(
+        encoding="utf-8")
+    assert 'level="asInvoker"' in manifest
+    assert f'version="{__version__}.0"' in manifest
+
+
+def test_installer_version_info_and_stable_appid():
+    """The Setup exe needs its own VersionInfo block and a stable
+    AppId, or Windows cannot show a publisher for the installer
+    and upgrades lose their identity."""
+    text = (ROOT / "packaging" / "installer.iss").read_text(
+        encoding="utf-8-sig")
+    assert "AppId={{" in text
+    assert "AppPublisher=Rayhan Khan" in text
+    for key in ("VersionInfoVersion=", "VersionInfoCompany=",
+                "VersionInfoDescription=", "VersionInfoProductName=",
+                "VersionInfoProductVersion="):
+        assert key in text, key
+
+
+def test_workflow_publishes_sha256():
+    """Every release installer ships with a .sha256 checksum file
+    so downloads can be verified against the build."""
+    workflow = (ROOT / ".github" / "workflows"
+                / "build-windows.yml").read_text(encoding="utf-8")
+    assert "Get-FileHash" in workflow
+    assert "Cut2Clip-Setup-*.exe.sha256" in workflow

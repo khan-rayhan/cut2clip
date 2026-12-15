@@ -119,6 +119,19 @@ pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 # Windows; on other platforms PyInstaller ignores it.
 EXE_ICON = str(HERE / "packaging" / "icon.ico") if sys.platform.startswith("win") else None
 
+# Version resource + manifest (Windows only): without them the
+# exe carries no publisher/product metadata and SmartScreen and
+# Explorer show "Unknown publisher". Version must match
+# src/__init__.py — tests/test_packaging.py guards both files.
+EXE_VERSION = (
+    str(HERE / "packaging" / "version_info.txt")
+    if sys.platform.startswith("win") else None
+)
+EXE_MANIFEST = (
+    str(HERE / "packaging" / "app.manifest")
+    if sys.platform.startswith("win") else None
+)
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -128,6 +141,8 @@ exe = EXE(
     [],
     name="cut2clip",
     icon=EXE_ICON,
+    version=EXE_VERSION,
+    manifest=EXE_MANIFEST,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

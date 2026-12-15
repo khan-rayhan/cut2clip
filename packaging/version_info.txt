@@ -1,0 +1,36 @@
+# Windows version resource for cut2clip.exe (PyInstaller `version=`).
+# Without this, Explorer/SmartScreen show no publisher or product
+# name ("Unknown publisher"). Keep the version in step with
+# src/__init__.py __version__ — tests/test_packaging.py guards it.
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(1, 0, 6, 0),
+    prodvers=(1, 0, 6, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0),
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          '040904B0',
+          [
+            StringStruct('CompanyName', 'Rayhan Khan'),
+            StringStruct('FileDescription', 'Cut2Clip - turn long videos and live streams into short vertical clips'),
+            StringStruct('FileVersion', '1.0.6'),
+            StringStruct('InternalName', 'cut2clip'),
+            StringStruct('LegalCopyright', 'Copyright (c) 2026 Rayhan Khan'),
+            StringStruct('OriginalFilename', 'cut2clip.exe'),
+            StringStruct('ProductName', 'Cut2Clip'),
+            StringStruct('ProductVersion', '1.0.6'),
+          ],
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])]),
+  ],
+)

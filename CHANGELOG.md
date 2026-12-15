@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Fixed
+- Windows no longer shows a blank publisher for the app: the
+  exe now carries a version resource (company, product, file
+  description, version) and an application manifest
+  (asInvoker, PerMonitorV2 DPI), and the installer carries its
+  own VersionInfo block, publisher/support/update URLs and a
+  stable AppId. This does not by itself remove the SmartScreen
+  "Unknown publisher" warning — that needs code signing; see
+  `packaging/CODE_SIGNING.md` for the prepared plan.
+- Release installers now ship with a `.sha256` checksum file
+  beside the Setup exe, so a download can be verified against
+  the exact file the build produced.
+
 ## [1.0.6] - 2026-12-16
 
 ### Added

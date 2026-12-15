@@ -166,3 +166,16 @@ CLI example:
 ```bash
 python -m src.cli process input.mp4 --performance lite --device auto --model tiny
 ```
+
+## Code signing policy
+
+Windows releases are not code-signed yet, so SmartScreen may
+show "Unknown publisher" for the installer. Each release ships
+a `.sha256` checksum file next to the installer so the download
+can be verified. The signing plan (SignPath Foundation's free
+open-source program) is documented in
+[`packaging/CODE_SIGNING.md`](packaging/CODE_SIGNING.md).
+Team roles: Rayhan Khan is the author, reviewer and approver
+for releases. Cut2Clip collects no personal data; it runs
+locally and only contacts the network for downloads the user
+starts (videos, model files, update checks).
