@@ -99,7 +99,7 @@ class _TimelineCanvas(QWidget):
         self.selected_index: int | None = None
         self.min_time = 0.0
         self.max_time = 40.0
-        self.setMinimumHeight(72)
+        self.setMinimumHeight(60)
         self.setAccessibleName("Keyframe timeline")
         self.setAccessibleDescription(
             "Ctrl+click adds a keyframe, drag moves one, "
@@ -398,14 +398,16 @@ class TimelineWidget(QWidget):
         self.default_hold = 0.0
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Keyframe editor")
-        self.setMinimumSize(780, 548)
+        self.setMinimumSize(780, 572)
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 2)
         outer.setSpacing(14)
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        # Tight top spacing so the left editor sits higher,
+        # leaving the freed height to the keyframe list box.
+        layout.setSpacing(7)
         outer.addLayout(layout, 1)
         title = QLabel("Keyframe editor")
         title.setObjectName("section")
@@ -428,15 +430,15 @@ class TimelineWidget(QWidget):
         self.keyframe_list.setAccessibleDescription(
             "Select a keyframe to edit its time, X, Y, zoom, "
             "easing mode and hold duration.")
-        self.keyframe_list.setMinimumHeight(64)
-        self.keyframe_list.setMaximumHeight(104)
+        self.keyframe_list.setMinimumHeight(132)
+        self.keyframe_list.setMaximumHeight(188)
         self.keyframe_list.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.keyframe_list.setUniformItemSizes(True)
         self.keyframe_list.setAlternatingRowColors(False)
         self.keyframe_list.currentRowChanged.connect(
             self._on_list_row)
-        layout.addWidget(self.keyframe_list)
+        layout.addWidget(self.keyframe_list, 1)
 
         # Detail / customization controls for the selected (or
         # next) keyframe.

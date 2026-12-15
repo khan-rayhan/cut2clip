@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- Keyframe editor layout: the left editor column sits higher
+  (tighter top spacing, slimmer timeline strip) and the
+  keyframe list box is bigger (132-188 px tall, expanding),
+  so more keyframes are visible without scrolling.
 - Keyframe editor "Apply to re-render" button colour fixed:
   proper primary pink (#C22E63) with white text and styled
   hover / pressed / focus / disabled states, instead of the

@@ -158,3 +158,19 @@ def test_apply_button_primary_pink_contrast(app):
         for x in range(img.width()) for y in range(img.height()))
     assert colours.most_common(1)[0][0] == "#c22e63"
     widget.close()
+
+
+def test_editor_raised_and_list_box_bigger(app):
+    widget = TimelineWidget(max_time=20.0)
+    for t in (0.0, 5.0, 10.0, 15.0):
+        widget.add_keyframe(KeyframePoint(t, 0.1, 1.2))
+    widget.resize(980, 640)
+    widget.show()
+    app.processEvents()
+    # Left editor sits higher: compact timeline strip, and the
+    # keyframe list box is noticeably taller than before (104 max).
+    assert widget._canvas.minimumHeight() <= 64
+    assert widget.keyframe_list.minimumHeight() >= 120
+    assert widget.keyframe_list.height() >= 120
+    assert widget.keyframe_list.geometry().bottom() <= widget.height()
+    widget.close()
