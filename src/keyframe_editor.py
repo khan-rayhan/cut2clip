@@ -414,7 +414,7 @@ class TimelineWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         # Tight top spacing so the left editor sits higher,
         # leaving the freed height to the keyframe list box.
-        layout.setSpacing(9)
+        layout.setSpacing(7)
         outer.addLayout(layout, 1)
         title = QLabel("Keyframe editor")
         title.setObjectName("section")
