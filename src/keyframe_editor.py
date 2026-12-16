@@ -405,7 +405,7 @@ class TimelineWidget(QWidget):
         self.default_hold = 0.0
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Keyframe editor")
-        self.setMinimumSize(780, 688)
+        self.setMinimumSize(960, 688)
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 2)
