@@ -271,9 +271,9 @@ QSlider::add-page:horizontal {
 QSlider::handle:horizontal {
     background: #C22E63;
     border: 3px solid #FFFFFF;
-    width: 18px;
-    height: 18px;
-    margin: -6px 0px;
+    width: 24px;
+    height: 24px;
+    margin: -9px 0px;
     border-radius: 12px;
 }
 QSlider::handle:horizontal:hover { background: #A82655; }
