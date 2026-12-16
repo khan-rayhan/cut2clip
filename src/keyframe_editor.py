@@ -408,7 +408,7 @@ class TimelineWidget(QWidget):
         self.setMinimumSize(960, 720)
 
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(2, 2, 2, 2)
+        outer.setContentsMargins(2, 2, 2, 0)
         outer.setSpacing(14)
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
@@ -530,7 +530,7 @@ class TimelineWidget(QWidget):
             for button in buttons:
                 button.setSizePolicy(
                     QSizePolicy.Policy.Expanding,
-                    QSizePolicy.Policy.Fixed)
+                    QSizePolicy.Policy.Preferred)
                 row.addWidget(button, stretch)
             return row
 
