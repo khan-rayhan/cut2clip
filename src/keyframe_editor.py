@@ -578,7 +578,7 @@ class TimelineWidget(QWidget):
         for button in (self.add_button, self.duplicate_button,
                        self.delete_button, self.reset_button,
                        self.apply_button):
-            button.setFixedHeight(40)
+            button.setFixedHeight(44)
         for button in (self.add_button, self.duplicate_button,
                        self.delete_button, self.reset_button):
             button.setSizePolicy(QSizePolicy.Policy.Expanding,
@@ -713,7 +713,7 @@ class TimelineWidget(QWidget):
     def _button(self, text, accessible, slot):
         button = QPushButton(text)
         button.setObjectName("secondary")
-        button.setMinimumHeight(38)
+        button.setMinimumHeight(44)
         button.setMinimumWidth(104)
         button.setAccessibleName(accessible)
         button.setToolTip(accessible)
@@ -723,7 +723,7 @@ class TimelineWidget(QWidget):
     def _tool_button(self, text, accessible, slot):
         button = self._button(text, accessible, slot)
         button.setMinimumWidth(0)
-        button.setFixedHeight(34)
+        button.setFixedHeight(44)
         return button
 
     # ------------------------------------------------------------ state
