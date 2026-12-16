@@ -442,7 +442,7 @@ class TimelineWidget(QWidget):
             "Select a keyframe to edit its time, X, Y, zoom, "
             "easing mode and hold duration.")
         self.keyframe_list.setMinimumHeight(124)
-        self.keyframe_list.setMaximumHeight(188)
+        self.keyframe_list.setMaximumHeight(160)
         self.keyframe_list.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.keyframe_list.setUniformItemSizes(True)
