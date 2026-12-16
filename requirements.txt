@@ -10,4 +10,4 @@ mediapipe>=1.2,<2
 opencv-python-headless>=4.8,<6
 onnxruntime>=1.17,<2
 PySide6>=6.6,<7
-pyinstaller>=6.0,<7  # only needed to build the desktop app, not to run it
+pyinstaller>=6.22.3,<7  # only needed to build the desktop app, not to run it
