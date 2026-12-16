@@ -148,7 +148,7 @@ def _preset_cards(cards, on_pick, columns=5):
     for i, (label, value, sample, bg) in enumerate(cards):
         btn = QPushButton()
         btn.setCheckable(True)
-        btn.setMinimumHeight(86)
+        btn.setFixedHeight(92)
         btn.setAccessibleName(label)
         btn.setToolTip(label)
         btn.setStyleSheet(
@@ -163,7 +163,7 @@ def _preset_cards(cards, on_pick, columns=5):
         thumb = QLabel(sample)
         thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
         thumb.setWordWrap(True)
-        thumb.setMinimumHeight(42)
+        thumb.setFixedHeight(44)
         thumb.setStyleSheet(
             f"background: {bg}; color: {_contrasting_text(bg)};"
             " border-radius: 9px;"
@@ -179,6 +179,8 @@ def _preset_cards(cards, on_pick, columns=5):
         btn.clicked.connect(lambda _c=False, v=value: on_pick(v))
         grid.addWidget(btn, i // columns, i % columns)
         buttons[value] = btn
+    rows = (len(cards) + columns - 1) // columns
+    widget.setMinimumHeight(rows * 92 + (rows - 1) * 8 + 8)
     return widget, buttons
 
 
@@ -338,7 +340,7 @@ class MainWindow(QMainWindow):
             (self.device_panel, 26),
             (self.settings_updates_panel, 26),
             (self.review_panel, 26),
-            (self.live_tab, 26),
+            (self.live_panel, 26),
         ]
 
     # ------------------------------------------------------------ UI
@@ -1099,16 +1101,34 @@ class MainWindow(QMainWindow):
         settings_layout.addWidget(updates_panel)
         settings_layout.addStretch()
 
+        for _lab in self.settings_tab.findChildren(QLabel):
+            if _lab.objectName() == "option" and _lab.text().endswith(":"):
+                _lab.setMinimumWidth(108)
+        for _combo in self.settings_tab.findChildren(QComboBox):
+            _combo.setMinimumWidth(132)
         self._build_wizard(vod_layout, content, content_layout)
         self.pages.addWidget(self.vod_tab)
 
         # ---- Tab 1: Live Monitor (unchanged) ----
         self.live_tab = QWidget()
-        live_layout = QVBoxLayout(self.live_tab)
+        live_outer = QVBoxLayout(self.live_tab)
+        live_outer.setContentsMargins(8, 8, 8, 8)
+        live_panel = QWidget()
+        self.live_panel = live_panel
+        live_panel.setObjectName("panel")
+        live_panel.setProperty("variant", "peach")
+        live_outer.addWidget(live_panel)
+        live_layout = QVBoxLayout(live_panel)
         live_layout.setSpacing(10)
+        live_layout.setContentsMargins(16, 14, 16, 14)
+        live_title = QLabel("Live Monitor")
+        live_title.setObjectName("section")
+        live_layout.addWidget(live_title)
         live_controls = QHBoxLayout()
         live_controls.setSpacing(8)
-        live_controls.addWidget(QLabel("Spike threshold:"))
+        _thr = QLabel("Spike threshold:")
+        _thr.setObjectName("option")
+        live_controls.addWidget(_thr)
         self.z_spin = QDoubleSpinBox()
         self.z_spin.setRange(1.0, 5.0)
         self.z_spin.setSingleStep(0.5)
@@ -1131,17 +1151,29 @@ class MainWindow(QMainWindow):
         live_controls.addWidget(self.live_button)
         live_controls.addStretch()
         live_layout.addLayout(live_controls)
+        _log_label = QLabel("Monitor log")
+        _log_label.setObjectName("option")
+        live_layout.addWidget(_log_label)
         self.live_log = QPlainTextEdit()
         self.live_log.setReadOnly(True)
-        live_layout.addWidget(self.live_log)
+        self.live_log.setPlaceholderText(
+            "Detect a live link on Make Clips step 1, then "
+            "Start Monitoring. Chat spikes and saved clips "
+            "will appear here.")
+        self.live_log.setMinimumHeight(140)
+        live_layout.addWidget(self.live_log, 1)
         self.live_progress = QProgressBar()
         self.live_progress.setVisible(False)
         self.live_progress.setMaximum(100)
         self.live_progress.setFormat("%p%")
         live_layout.addWidget(self.live_progress)
+        _clips_label = QLabel("Live clips")
+        _clips_label.setObjectName("option")
+        live_layout.addWidget(_clips_label)
         self.live_clips = QListWidget()
         self.live_clips.setUniformItemSizes(True)
-        live_layout.addWidget(self.live_clips)
+        self.live_clips.setMinimumHeight(120)
+        live_layout.addWidget(self.live_clips, 1)
         live_detail_row = QHBoxLayout()
         live_detail_row.setSpacing(8)
         self.live_preset_buttons = {}
@@ -1193,8 +1225,7 @@ class MainWindow(QMainWindow):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(8, 4, 8, 4)
-        lay.addWidget(panel)
-        lay.addStretch()
+        lay.addWidget(panel, 1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(
@@ -1254,11 +1285,16 @@ class MainWindow(QMainWindow):
         # One heading only: the old "Finished Clips (Double-Click
         # to Open):" line duplicates it inside Export.
         self.finished_label.setText("Double-click a clip to open it.")
+        self.finished_label.setObjectName("muted")
         self.outputs_list.setMinimumHeight(220)
         xl.addLayout(self._vod_buttons)
         xl.addWidget(self.vod_progress)
         xl.addWidget(self.step4_panel)
         self._add_page_details(dl, fl, cl, el, xl)
+        # Short pages: keep controls at the top of the filled
+        # panel instead of stretching them vertically.
+        for _panel in (self.step1_panel, caption_panel, effects_panel):
+            _panel.layout().addStretch()
         # Finished sub-panel keeps its own heading inside Export.
         panels = [(self.step1_panel, self._flow_sections[0][1]),
                   (detect_panel, dt), (frame_panel, ft),

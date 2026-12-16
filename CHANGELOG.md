@@ -10,6 +10,17 @@
   update was not taken: the av>=11,<14 pin stays because
   faster-whisper 1.2.1 needs an av API removed in av 14+.
 
+### Fixed
+- UI consistency pass over every tab and option (wizard
+  steps, Live Monitor, Settings, dialogs): caption/effects
+  preset cards no longer clip their sample/name text, slider
+  tracks are visible with a pink filled portion, wizard
+  panels fill their page with controls kept at the top,
+  Live Monitor is a titled Claymorphism panel with labelled
+  log/clips areas and an empty-state hint, Settings labels
+  and dropdowns align at one width, and dialogs/checkboxes
+  follow the theme.
+
 ### Added
 - Per-page details and quick actions across the wizard, Live
   Monitor and Settings, one topic per page: Source gets Paste

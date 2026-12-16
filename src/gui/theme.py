@@ -134,6 +134,7 @@ QPushButton#secondary {
 }
 QPushButton#secondary:hover { background: #FFF8F2; border-color: #FFFFFF; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+    min-height: 20px;
     background: #FFFFFF;
     border: 3px solid #F3D9CF;
     border-radius: 16px;
@@ -252,20 +253,46 @@ QProgressBar::chunk {
     background: #C22E63;
     border-radius: 11px;
 }
+QSlider { min-height: 28px; }
 QSlider::groove:horizontal {
-    background: #FFFFFF;
-    border: 2px solid #FFFFFF;
-    height: 10px;
-    border-radius: 6px;
+    background: #D8CFF2;
+    border: none;
+    height: 8px;
+    border-radius: 4px;
+}
+QSlider::sub-page:horizontal {
+    background: #C22E63;
+    border-radius: 4px;
+}
+QSlider::add-page:horizontal {
+    background: #D8CFF2;
+    border-radius: 4px;
 }
 QSlider::handle:horizontal {
     background: #C22E63;
     border: 3px solid #FFFFFF;
-    width: 24px;
-    height: 24px;
-    margin: -9px 0px;
-    border-radius: 15px;
+    width: 18px;
+    height: 18px;
+    margin: -6px 0px;
+    border-radius: 12px;
 }
+QSlider::handle:horizontal:hover { background: #A82655; }
+QCheckBox, QRadioButton { spacing: 8px; font-weight: 600; }
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 18px; height: 18px;
+    background: #FFFFFF;
+    border: 2px solid #B9A8D9;
+    border-radius: 6px;
+}
+QRadioButton::indicator { border-radius: 10px; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {
+    background: #C22E63;
+    border-color: #C22E63;
+    image: url({check});
+}
+QDialog, QMessageBox { background: #FFF3E8; color: #4A2C6D; }
+QMessageBox QLabel { color: #4A2C6D; font-size: 13px; }
+QMessageBox QPushButton { min-width: 96px; }
 QScrollBar:vertical {
     background: transparent;
     width: 12px;
@@ -291,7 +318,6 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
 QScrollArea { background: transparent; border: none; }
 QStatusBar { background: #FFF3E8; color: #6B5585; font-weight: 700; }
 QStatusBar::item { border: none; }
-QMessageBox { background: #FFF3E8; }
 QToolTip {
     background: #FFFFFF;
     color: #4A2C6D;
