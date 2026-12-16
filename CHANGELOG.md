@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+- Dependency and CI updates from Dependabot: actions/checkout
+  4 to 7, actions/setup-python 5 to 7, actions/upload-artifact
+  4 to 7, actions/attest-build-provenance 2 to 4, and the
+  PyInstaller build requirement raised to >=6.22.3,<7. The av
+  update was not taken: the av>=11,<14 pin stays because
+  faster-whisper 1.2.1 needs an av API removed in av 14+.
+
 ### Added
 - Per-page details and quick actions across the wizard, Live
   Monitor and Settings, one topic per page: Source gets Paste
