@@ -11,6 +11,9 @@
   faster-whisper 1.2.1 needs an av API removed in av 14+.
 
 ### Fixed
+- Slider handles are back to the 24 px accessible target size,
+  and the keyframe editor minimum height has headroom so its
+  bottom buttons fit on Windows fonts.
 - UI consistency pass over every tab and option (wizard
   steps, Live Monitor, Settings, dialogs): caption/effects
   preset cards no longer clip their sample/name text, slider
