@@ -92,7 +92,7 @@ jobs:
       #   gh attestation verify Cut2Clip-Setup-<version>.exe \
       #     --repo khan-rayhan/cut2clip
       - name: Attest installer build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: installer\Cut2Clip-Setup-*.exe
 
