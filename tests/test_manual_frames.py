@@ -6,7 +6,7 @@ import subprocess
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
@@ -17,7 +17,14 @@ from src.manual_frames import (PRESETS, FrameRect, ManualFramesEditor,
 
 @pytest.fixture(scope="module")
 def app():
-    return QApplication.instance() or QApplication([])
+    application = QApplication.instance() or QApplication([])
+    yield application
+    for widget in application.topLevelWidgets():
+        widget.close()
+        widget.deleteLater()
+    application.processEvents()
+    application.quit()
+    application.processEvents()
 
 
 def test_rect_clamps_inside_and_min_size():
@@ -112,7 +119,7 @@ def test_editor_canvas_drag_moves_and_resizes(app):
     before = (layout.webcam.dest.x, layout.webcam.dest.y)
 
     def mouse(kind, x, y):
-        return QMouseEvent(kind, QPoint(int(x), int(y)),
+        return QMouseEvent(kind, QPointF(x, y),
                            Qt.MouseButton.LeftButton,
                            Qt.MouseButton.LeftButton,
                            Qt.KeyboardModifier.NoModifier)
@@ -132,6 +139,8 @@ def test_editor_canvas_drag_moves_and_resizes(app):
         editor.mode_combo.findData("source"))
     assert canvas.mode == "source"
     editor.close()
+    editor.deleteLater()
+    app.processEvents()
 
 
 def test_editor_frame_image_and_aspect(app):

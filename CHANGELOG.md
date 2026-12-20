@@ -2,40 +2,7 @@
 
 ## [Unreleased]
 
-### Changed
-- Dependency and CI updates from Dependabot: actions/checkout
-  4 to 7, actions/setup-python 5 to 7, actions/upload-artifact
-  4 to 7, actions/attest-build-provenance 2 to 4, and the
-  PyInstaller build requirement raised to >=6.22.3,<7. The av
-  update was not taken: the av>=11,<14 pin stays because
-  faster-whisper 1.2.1 needs an av API removed in av 14+.
-
-### Fixed
-- Cancelling a clip now stops the running FFmpeg encode in
-  every path — manual layout, caption burn, effects-only,
-  music-only and local section cuts — instead of only being
-  noticed between steps; a cancelled clip's staged output is
-  never promoted. Settings are also flushed to disk on save
-  (QSettings.sync), and section downloads fall back to the
-  best combined stream with an MP4 remux when a video exposes
-  no MP4 streams, instead of failing format selection.
-- Effects are no longer silently dropped when reframing is
-  off: the caption-only path applies the chosen effect before
-  burning captions, and effects (with or without music) now
-  render in one encode at the source frame size instead of
-  copying the input unchanged.
-- Slider handles are back to the 24 px accessible target size,
-  and the keyframe editor minimum height has headroom so its
-  bottom buttons fit on Windows fonts.
-- UI consistency pass over every tab and option (wizard
-  steps, Live Monitor, Settings, dialogs): caption/effects
-  preset cards no longer clip their sample/name text, slider
-  tracks are visible with a pink filled portion, wizard
-  panels fill their page with controls kept at the top,
-  Live Monitor is a titled Claymorphism panel with labelled
-  log/clips areas and an empty-state hint, Settings labels
-  and dropdowns align at one width, and dialogs/checkboxes
-  follow the theme.
+## [1.0.8] - 2026-12-21
 
 ### Added
 - Per-page details and quick actions across the wizard, Live
@@ -52,8 +19,6 @@
   Wizard step pills no longer restyle on every keystroke.
   Effects also gets a before/after compare (Original vs
   With effect sample frames) that updates on card select.
-
-### Added
 - Trending caption styles as visual selectable cards in the
   Caption step -- Hormozi, MrBeast bold, Karaoke highlight,
   Neon glow, Minimal clean, Bangla bold (Nirmala UI),
@@ -64,57 +29,6 @@
   gets the same visual preset cards, including new Zoom
   punch, Shake, Flash and Blur background effects alongside
   the existing cinematic looks.
-### Changed
-- Make Clips is now a clean step-by-step wizard, one job per
-  page instead of one long scroll: 1 Source (live /
-  pre-recorded link or file), 2 Detect (highlight windows),
-  3 Frame (preview, shift/zoom, keyframe editor, manual
-  video + webcam frames), 4 Caption (style and custom look),
-  5 Effects (effects, music, thumbnail/audio), 6 Export
-  (render, progress, finished clips). A numbered step
-  indicator sits on top with Back / Next below; Next stays
-  locked until a source is set and highlight windows are
-  found, Detect jumps straight to step 2 when windows arrive,
-  and every control keeps its existing wiring. The
-  Claymorphism theme is unchanged; Live Monitor and Settings
-  stay as they were.
-### Changed
-- Keyframe editor UI tidy: buttons are now grouped into three
-  even rows (main actions with a wider Apply, edit tools, and
-  preset moves under their own label) with equal heights,
-  equal widths and consistent 8px gaps instead of crowded
-  differently-sized strips. The keyframe list selection uses
-  the Claymorphism pink instead of system blue, and timeline
-  time labels no longer clip at the strip's bottom edge.
-- Keyframe editor layout: the left editor column sits higher
-  (tighter top spacing, slimmer timeline strip) and the
-  keyframe list box is bigger (132-188 px tall, expanding),
-  so more keyframes are visible without scrolling.
-- Keyframe editor "Apply to re-render" button colour fixed:
-  proper primary pink (#C22E63) with white text and styled
-  hover / pressed / focus / disabled states, instead of the
-  washed-out white-on-cream it could render as.
-- Longer, cleaner keyframe preview scrubber: the live-preview
-  panel is wider (336 px) with a compact Play button and time
-  readout, so the time scrubber now spans most of the transport
-  row (about 192 px, more than double the old track). The track
-  is a thin clean bar -- elapsed part pink, rest soft lilac --
-  with a round pink handle and no ticks or border box.
-- Cleaner keyframe live preview: the panel is now just a
-  borderless lilac Source stage (crop outlined, outside dimmed)
-  over an Output stage, one small label each with the framing
-  values muted beside Output -- no title, crosshair, helper
-  text or duplicate "Preview at" row. Play, the time scrubber
-  and a current / total time readout sit in one tidy transport
-  row under the panel.
-- Keyframe editor UI polish: tidy title/hint, equal detail
-  columns with taller centred controls, compact keyframe list
-  (no giant empty area), equal buttons, and a wider lilac
-  Claymorphism live-preview panel whose Play button and time
-  scrubber no longer clip. The editor now has a 720x548
-  minimum size so panels never overlap or cramp.
-
-### Added
 - Manual frames editor in Review: place the main video frame
   and the webcam (facecam) frame by hand on the output canvas
   -- drag to move, corner handles to resize, arrow keys nudge,
@@ -160,6 +74,91 @@
   (`Cut2Clip-Setup-<version>.exe.sha256`) beside the installer
   on every release, so anyone can verify the download matches
   the file the workflow built.
+
+### Changed
+- Dependency and CI updates from Dependabot: actions/checkout
+  4 to 7, actions/setup-python 5 to 7, actions/upload-artifact
+  4 to 7, actions/attest-build-provenance 2 to 4, and the
+  PyInstaller build requirement raised to >=6.22.3,<7. The av
+  update was not taken: the av>=11,<14 pin stays because
+  faster-whisper 1.2.1 needs an av API removed in av 14+.
+- Make Clips is now a clean step-by-step wizard, one job per
+  page instead of one long scroll: 1 Source (live /
+  pre-recorded link or file), 2 Detect (highlight windows),
+  3 Frame (preview, shift/zoom, keyframe editor, manual
+  video + webcam frames), 4 Caption (style and custom look),
+  5 Effects (effects, music, thumbnail/audio), 6 Export
+  (render, progress, finished clips). A numbered step
+  indicator sits on top with Back / Next below; Next stays
+  locked until a source is set and highlight windows are
+  found, Detect jumps straight to step 2 when windows arrive,
+  and every control keeps its existing wiring. The
+  Claymorphism theme is unchanged; Live Monitor and Settings
+  stay as they were.
+- Keyframe editor UI tidy: buttons are now grouped into three
+  even rows (main actions with a wider Apply, edit tools, and
+  preset moves under their own label) with equal heights,
+  equal widths and consistent 8px gaps instead of crowded
+  differently-sized strips. The keyframe list selection uses
+  the Claymorphism pink instead of system blue, and timeline
+  time labels no longer clip at the strip's bottom edge.
+- Keyframe editor layout: the left editor column sits higher
+  (tighter top spacing, slimmer timeline strip) and the
+  keyframe list box is bigger (132-188 px tall, expanding),
+  so more keyframes are visible without scrolling.
+- Keyframe editor "Apply to re-render" button colour fixed:
+  proper primary pink (#C22E63) with white text and styled
+  hover / pressed / focus / disabled states, instead of the
+  washed-out white-on-cream it could render as.
+- Longer, cleaner keyframe preview scrubber: the live-preview
+  panel is wider (336 px) with a compact Play button and time
+  readout, so the time scrubber now spans most of the transport
+  row (about 192 px, more than double the old track). The track
+  is a thin clean bar -- elapsed part pink, rest soft lilac --
+  with a round pink handle and no ticks or border box.
+- Cleaner keyframe live preview: the panel is now just a
+  borderless lilac Source stage (crop outlined, outside dimmed)
+  over an Output stage, one small label each with the framing
+  values muted beside Output -- no title, crosshair, helper
+  text or duplicate "Preview at" row. Play, the time scrubber
+  and a current / total time readout sit in one tidy transport
+  row under the panel.
+- Keyframe editor UI polish: tidy title/hint, equal detail
+  columns with taller centred controls, compact keyframe list
+  (no giant empty area), equal buttons, and a wider lilac
+  Claymorphism live-preview panel whose Play button and time
+  scrubber no longer clip. The editor now has a 720x548
+  minimum size so panels never overlap or cramp.
+
+### Fixed
+- Manual-frames editor tests now close and delete their Qt
+  widgets and quit the test application cleanly, so the test
+  process no longer segfaults during teardown after passing.
+- Cancelling a clip now stops the running FFmpeg encode in
+  every path — manual layout, caption burn, effects-only,
+  music-only and local section cuts — instead of only being
+  noticed between steps; a cancelled clip's staged output is
+  never promoted. Settings are also flushed to disk on save
+  (QSettings.sync), and section downloads fall back to the
+  best combined stream with an MP4 remux when a video exposes
+  no MP4 streams, instead of failing format selection.
+- Effects are no longer silently dropped when reframing is
+  off: the caption-only path applies the chosen effect before
+  burning captions, and effects (with or without music) now
+  render in one encode at the source frame size instead of
+  copying the input unchanged.
+- Slider handles are back to the 24 px accessible target size,
+  and the keyframe editor minimum height has headroom so its
+  bottom buttons fit on Windows fonts.
+- UI consistency pass over every tab and option (wizard
+  steps, Live Monitor, Settings, dialogs): caption/effects
+  preset cards no longer clip their sample/name text, slider
+  tracks are visible with a pink filled portion, wizard
+  panels fill their page with controls kept at the top,
+  Live Monitor is a titled Claymorphism panel with labelled
+  log/clips areas and an empty-state hint, Settings labels
+  and dropdowns align at one width, and dialogs/checkboxes
+  follow the theme.
 
 ## [1.0.7] - 2026-12-16
 
