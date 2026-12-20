@@ -662,20 +662,25 @@ def burn_captions(video_path: str, ass_path: str, output_path: str,
                   performance_mode: str = "auto", progress_cb=None,
                   music_path: str | None = None,
                   music_volume: float = 0.25,
-                  music_has_voice: bool = True) -> str:
+                  music_has_voice: bool = True,
+                  video_filters: str | None = None) -> str:
     """Burn ASS subtitles with the selected, hardware-aware encoder profile.
 
     ``progress_cb`` (optional) gets 0.0 at start and 1.0 when the
     single ffmpeg pass finishes; the burn is one opaque ffmpeg run,
     so there is no finer-grained progress to report. ``music_path``
     (optional) mixes a music track under the voice in the same pass.
+    ``video_filters`` (optional) is an effects ``-vf`` fragment (see
+    effects.video_filter) applied before the caption burn, so the
+    caption-only path keeps the chosen effects in the same encode.
     """
     from .performance import ffmpeg_video_args
     if progress_cb is not None:
         progress_cb(0.0)
     if music_path:
         from .effects import music_audio_chain
-        graph = (f"[0:v]ass={filter_path(ass_path)}[v];"
+        vf = (f"{video_filters}," if video_filters else "")
+        graph = (f"[0:v]{vf}ass={filter_path(ass_path)}[v];"
                  + music_audio_chain(music_volume, music_has_voice,
                                      voice="[0:a]", music="[1:a]"))
         cmd = ["ffmpeg", "-y", "-v", "error", "-i", video_path,
@@ -686,8 +691,9 @@ def burn_captions(video_path: str, ass_path: str, output_path: str,
                "-c:a", "aac", "-shortest", "-movflags", "+faststart",
                output_path]
     else:
+        vf = (f"{video_filters}," if video_filters else "")
         cmd = ["ffmpeg", "-y", "-v", "error", "-i", video_path,
-               "-vf", f"ass={filter_path(ass_path)}",
+               "-vf", f"{vf}ass={filter_path(ass_path)}",
                *ffmpeg_video_args(performance_mode),
                "-c:a", "copy", "-movflags", "+faststart", output_path]
     result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),

@@ -36,6 +36,57 @@ def _mix_music_only(input_path: str, music_path: str, music_volume: float,
     return output_path
 
 
+def _video_size(path: str) -> tuple[int, int] | None:
+    """(width, height) of the first video stream via ffprobe, or
+    None when it cannot be read. Used to size effects filters for
+    the no-reframe paths, where the frame keeps the source size
+    instead of the aspect output size."""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height",
+             "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=30)
+        w, h = result.stdout.strip().splitlines()[0].split(",")
+        return int(w), int(h)
+    except Exception:
+        return None
+
+
+def _render_effects_only(input_path: str, output_path: str,
+                         video_filters: str,
+                         music_path: str | None = None,
+                         music_volume: float = 0.25,
+                         music_has_voice: bool = True,
+                         performance_mode: str = "auto") -> str:
+    """Apply effects (and optional music) without reframing or
+    captions, in one encode at the source frame size. Previously
+    this combination silently dropped the effects: the no-reframe
+    branch only mixed music or copied the input."""
+    from .effects import music_audio_chain
+    from .performance import ffmpeg_video_args
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", input_path]
+    if music_path:
+        cmd += ["-stream_loop", "-1", "-i", music_path,
+                "-filter_complex",
+                f"[0:v]{video_filters}[v];" + music_audio_chain(
+                    music_volume, music_has_voice,
+                    voice="[0:a]", music="[1:a]"),
+                "-map", "[v]", "-map", "[aout]",
+                *ffmpeg_video_args(performance_mode),
+                "-c:a", "aac", "-shortest"]
+    else:
+        cmd += ["-vf", video_filters,
+                *ffmpeg_video_args(performance_mode),
+                "-c:a", "copy"]
+    cmd += ["-movflags", "+faststart", output_path]
+    result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),
+                        label="ffmpeg effects")
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg effects failed: {result.stderr[-300:]}")
+    return output_path
+
+
 def _render_manual_layout(input_path: str, output_path: str,
                           layout_dict: dict, out_w: int, out_h: int,
                           ass_path: str | None = None,
@@ -140,7 +191,9 @@ def process_clip(input_path: str, output_path: str,
     input_abs = os.path.normcase(os.path.realpath(os.path.abspath(input_path)))
     output_abs = os.path.normcase(os.path.realpath(os.path.abspath(output_path)))
     same_path = input_abs == output_abs
-    if same_path and (do_reframe or do_captions):
+    effects_requested = effects not in (None, "none", [])
+    if same_path and (do_reframe or do_captions or effects_requested
+                      or music_path):
         raise ValueError("Input and output paths must be different; the original video is protected.")
     if same_path:
         log("No processing requested; source file left unchanged.")
@@ -148,7 +201,15 @@ def process_clip(input_path: str, output_path: str,
             progress_cb(1.0, "Done (no changes)")
         return input_path
     out_w, out_h = aspect_size(aspect)  # raises on an unknown aspect
-    vf = _effects_filter(effects, out_w, out_h)  # raises on unknown effects
+    # Effects filters that bake in frame dimensions (zoom punch
+    # crop, shake scale, letterbox bars) must match the frame they
+    # run on: the aspect output size when reframing, the source
+    # size when not.
+    if do_reframe:
+        vf = _effects_filter(effects, out_w, out_h)
+    else:
+        src_w, src_h = _video_size(input_path) or (out_w, out_h)
+        vf = _effects_filter(effects, src_w, src_h)
     if music_path and not os.path.isfile(music_path):
         raise ValueError(f"Music file not found: {music_path!r}")
     music_has_voice = (ingestion.has_audio_stream(input_path)
@@ -263,11 +324,23 @@ def process_clip(input_path: str, output_path: str,
                                    music_path=music_path,
                                    music_volume=music_volume,
                                    music_has_voice=music_has_voice,
+                                   video_filters=vf,
                                    progress_cb=lambda f: _emit(
                                        base + span * f, "Burning captions…"))
             log(f"Captions burned in {time.time() - step:.1f}s")
         else:
-            if music_path:
+            if vf:
+                # Effects (with or without music), no reframe, no
+                # captions: one encode at the source frame size.
+                step = time.time()
+                current = os.path.join(work, "effects.mp4")
+                _render_effects_only(
+                    input_path, current, vf,
+                    music_path=music_path, music_volume=music_volume,
+                    music_has_voice=music_has_voice,
+                    performance_mode=performance_mode)
+                log(f"Effects applied in {time.time() - step:.1f}s")
+            elif music_path:
                 # Music only: no reframe, no captions — mix the track
                 # under the voice in one pass, video stream-copied.
                 current = os.path.join(work, "music.mp4")

@@ -95,3 +95,77 @@ def test_process_clip_with_each_effect_preset(tmp_path, preset):
     process_clip(str(src), str(out), do_captions=False, effects=preset,
                  performance_mode="lite")
     assert (1080, 1920) in _dims(str(out))
+
+
+def _make_white_video(path, duration=2):
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i",
+         f"color=c=white:size=1280x720:rate=30:duration={duration}",
+         "-f", "lavfi", "-i", f"sine=frequency=440:duration={duration}",
+         "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", path],
+        check=True)
+
+
+def _top_row_is_black(path):
+    """Mean gray value of the top 10 rows of the first frame."""
+    raw = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", path, "-frames:v", "1",
+         "-vf", "crop=iw:10:0:0,format=gray", "-f", "rawvideo", "-"])
+    return sum(raw) / len(raw) < 16
+
+
+def test_effects_without_reframe_or_captions(tmp_path):
+    """Regression: do_reframe=False + effects used to copy the
+    input unchanged, silently dropping the effect."""
+    from src.pipeline import process_clip
+
+    src = tmp_path / "src.mp4"
+    _make_white_video(str(src))
+    out = tmp_path / "letterboxed.mp4"
+    process_clip(str(src), str(out), do_reframe=False,
+                 do_captions=False, effects="letterbox",
+                 performance_mode="lite")
+    assert (1280, 720) in _dims(str(out))  # source size kept
+    assert _top_row_is_black(str(out))
+
+
+def test_effects_with_captions_without_reframe(tmp_path, monkeypatch):
+    """Regression: the caption-only burn dropped effects."""
+    from src import captions
+    from src.pipeline import process_clip
+
+    src = tmp_path / "src.mp4"
+    _make_white_video(str(src))
+    monkeypatch.setattr(captions, "transcribe_words",
+                        lambda *a, **k: [(0.1, 0.8, "hello")])
+    out = tmp_path / "captioned.mp4"
+    process_clip(str(src), str(out), do_reframe=False,
+                 do_captions=True, effects="letterbox",
+                 performance_mode="lite")
+    assert (1280, 720) in _dims(str(out))
+    assert _top_row_is_black(str(out))
+
+
+def test_effects_and_music_without_reframe(tmp_path):
+    """Effects + music, no reframe/captions: both must land."""
+    from src.pipeline import process_clip
+
+    src = tmp_path / "src.mp4"
+    _make_white_video(str(src), duration=3)
+    music = tmp_path / "music.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+         "sine=frequency=880:duration=3", "-c:a", "pcm_s16le",
+         str(music)], check=True)
+    out = tmp_path / "mixed.mp4"
+    process_clip(str(src), str(out), do_reframe=False,
+                 do_captions=False, effects="letterbox",
+                 music_path=str(music), performance_mode="lite")
+    assert (1280, 720) in _dims(str(out))
+    assert _top_row_is_black(str(out))
+    streams = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+         "-of", "csv=p=0", str(out)], text=True).splitlines()
+    assert "audio" in streams

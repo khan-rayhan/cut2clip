@@ -11,6 +11,11 @@
   faster-whisper 1.2.1 needs an av API removed in av 14+.
 
 ### Fixed
+- Effects are no longer silently dropped when reframing is
+  off: the caption-only path applies the chosen effect before
+  burning captions, and effects (with or without music) now
+  render in one encode at the source frame size instead of
+  copying the input unchanged.
 - Slider handles are back to the 24 px accessible target size,
   and the keyframe editor minimum height has headroom so its
   bottom buttons fit on Windows fonts.
