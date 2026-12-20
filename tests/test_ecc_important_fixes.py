@@ -11,6 +11,7 @@
 import hashlib
 import os
 import subprocess
+import sys
 import urllib.error
 from unittest import mock
 
@@ -207,6 +208,23 @@ def test_run_ffmpeg_passes_timeout_through():
                                         timeout=123, label="ffmpeg")
     assert result is proc
     assert run.call_args.kwargs["timeout"] == 123
+
+
+def test_run_ffmpeg_cancellation_stops_child_process():
+    checks = []
+
+    class CancelRequested(RuntimeError):
+        pass
+
+    def cancel():
+        checks.append(True)
+        raise CancelRequested("cancelled")
+
+    with pytest.raises(CancelRequested, match="cancelled"):
+        performance.run_ffmpeg(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            timeout=60, label="cancellable ffmpeg", cancel_cb=cancel)
+    assert checks
 
 
 # ------------------------------------------- 4. inaccurate audit file

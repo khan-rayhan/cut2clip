@@ -663,7 +663,8 @@ def burn_captions(video_path: str, ass_path: str, output_path: str,
                   music_path: str | None = None,
                   music_volume: float = 0.25,
                   music_has_voice: bool = True,
-                  video_filters: str | None = None) -> str:
+                  video_filters: str | None = None,
+                  cancel_cb=None) -> str:
     """Burn ASS subtitles with the selected, hardware-aware encoder profile.
 
     ``progress_cb`` (optional) gets 0.0 at start and 1.0 when the
@@ -673,6 +674,8 @@ def burn_captions(video_path: str, ass_path: str, output_path: str,
     ``video_filters`` (optional) is an effects ``-vf`` fragment (see
     effects.video_filter) applied before the caption burn, so the
     caption-only path keeps the chosen effects in the same encode.
+    ``cancel_cb`` (optional) is polled during the encode; raising
+    from it stops ffmpeg.
     """
     from .performance import ffmpeg_video_args
     if progress_cb is not None:
@@ -697,7 +700,7 @@ def burn_captions(video_path: str, ass_path: str, output_path: str,
                *ffmpeg_video_args(performance_mode),
                "-c:a", "copy", "-movflags", "+faststart", output_path]
     result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),
-                          label="ffmpeg caption burn")
+                          label="ffmpeg caption burn", cancel_cb=cancel_cb)
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg caption burn failed: {result.stderr[-300:]}")
     if progress_cb is not None:

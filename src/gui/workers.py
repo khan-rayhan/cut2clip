@@ -203,7 +203,8 @@ class VodClipWorker(QThread):
                 if ingestion.is_local_video(self.url):
                     self.progress.emit("Cutting section from file ...")
                     ingestion.extract_section_local(
-                        self.url, self.window_start, self.window_end, tmp)
+                        self.url, self.window_start, self.window_end, tmp,
+                        cancel_cb=self._check_cancelled)
                     self.progress_pct.emit(8, "Section cut")
                 else:
                     ingestion.download_section(self.url, self.window_start,
@@ -227,7 +228,8 @@ class VodClipWorker(QThread):
                              caption_custom=self.caption_custom,
                              manual_layout=self.manual_layout,
                              log=self.progress.emit,
-                             progress_cb=self._pipeline_progress)
+                             progress_cb=self._pipeline_progress,
+                             cancel_cb=self._check_cancelled)
             finally:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
             self._check_cancelled()

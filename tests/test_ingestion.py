@@ -113,6 +113,27 @@ def test_download_section_reports_download_progress(tmp_path, monkeypatch):
     assert seen[3] == (1.0, "Downloaded")
 
 
+def test_download_section_format_selector_has_unrestricted_fallback(
+        tmp_path, monkeypatch):
+    """Videos without the preferred MP4 streams still get a best-effort
+    combined format instead of failing the format selection step."""
+    seen = {}
+
+    def fake(url, opts, download):
+        seen.update(opts)
+        with open(opts["outtmpl"], "wb") as out_file:
+            out_file.write(b"fake video")
+        return {}
+
+    monkeypatch.setattr(ingestion, "_extract", fake)
+    monkeypatch.setattr(ingestion, "_media_duration", lambda _path: 40.0)
+    out = str(tmp_path / "clip.mp4")
+    download_section("u", 10, 50, out)
+    selectors = seen["format"].split("/")
+    assert selectors[-1] == "b"
+    assert "[height<=1080]" not in selectors[-1]
+
+
 def test_audio_stream_source_returns_url_without_downloading(monkeypatch):
     seen = {}
 

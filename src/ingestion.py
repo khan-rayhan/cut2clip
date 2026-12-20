@@ -223,7 +223,7 @@ def probe_local(path: str) -> VideoInfo:
 
 
 def extract_section_local(path: str, start: float, end: float,
-                          out_path: str) -> str:
+                          out_path: str, cancel_cb=None) -> str:
     """Cut the ``[start, end]`` seconds of a local file to *out_path*.
 
     Unlike the URL path (yt-dlp cuts on keyframes it forces), a plain
@@ -242,7 +242,8 @@ def extract_section_local(path: str, start: float, end: float,
            out_path]
     try:
         result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(duration),
-                              label="ffmpeg section cut")
+                            label="ffmpeg section cut",
+                            cancel_cb=cancel_cb)
     except RuntimeError as exc:
         raise IngestionError(
             f"Could not cut {start:.0f}-{end:.0f}s of {path!r}: "
@@ -374,7 +375,9 @@ def download_section(url: str, start: float, end: float,
     # Audio MUST be ba[ext=m4a]: plain "ba" picks Opus/Vorbis,
     # which cannot go into an MP4, so yt-dlp switches the output
     # to MKV ("section.mp4.mkv") and the expected file never
-    # appears. The last fallback is mp4-only for the same reason.
+    # appears. Some uploads expose no MP4 streams at all, though;
+    # select the best combined stream as a final fallback and ask
+    # yt-dlp/FFmpeg to remux it to MP4 when possible.
     #
     # NOTE: the section is passed as a "download_ranges" CALLBACK,
     # not as the CLI's "--download-sections" strings. The Python
@@ -398,7 +401,12 @@ def download_section(url: str, start: float, end: float,
     opts = {
         "quiet": True,
         "no_warnings": True,
-        "format": "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba[ext=m4a]/b[height<=1080][ext=mp4]",
+        "format": "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/b",
+        "merge_output_format": "mp4",
+        "postprocessors": [{
+            "key": "FFmpegVideoRemuxer",
+            "preferedformat": "mp4",
+        }],
         "outtmpl": out_path,
         "noplaylist": True,
         "download_ranges": lambda info_dict, ydl: [

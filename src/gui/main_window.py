@@ -1853,6 +1853,7 @@ class MainWindow(QMainWindow):
                                self.custom_outline_spin.value())
         self.settings.setValue("caption_custom_blur",
                                self.custom_blur_spin.value())
+        self.settings.sync()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
         self._save_settings()

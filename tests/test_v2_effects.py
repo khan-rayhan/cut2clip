@@ -169,3 +169,56 @@ def test_effects_and_music_without_reframe(tmp_path):
         ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
          "-of", "csv=p=0", str(out)], text=True).splitlines()
     assert "audio" in streams
+
+
+def test_no_reframe_effects_use_source_dimensions(tmp_path, monkeypatch):
+    """The effects branch can be checked without launching FFmpeg."""
+    from src import pipeline
+
+    src = tmp_path / "source.mp4"
+    src.write_bytes(b"source")
+    out = tmp_path / "effects.mp4"
+    seen = {}
+
+    def fake_render(input_path, output_path, video_filters, **kwargs):
+        seen["video_filters"] = video_filters
+        seen["kwargs"] = kwargs
+        with open(output_path, "wb") as rendered:
+            rendered.write(b"rendered")
+        return output_path
+
+    monkeypatch.setattr(pipeline, "_video_size", lambda _path: (1280, 720))
+    monkeypatch.setattr(pipeline, "_render_effects_only", fake_render)
+    pipeline.process_clip(str(src), str(out), do_reframe=False,
+                          do_captions=False, effects="letterbox",
+                          performance_mode="lite")
+    assert "h=45" in seen["video_filters"]
+    assert seen["kwargs"]["performance_mode"] == "lite"
+    assert out.read_bytes() == b"rendered"
+
+
+def test_caption_only_effects_are_passed_to_burn(tmp_path, monkeypatch):
+    """Caption and effect filters stay in the same output encode."""
+    from src import captions, pipeline
+
+    src = tmp_path / "source.mp4"
+    src.write_bytes(b"source")
+    out = tmp_path / "captioned.mp4"
+    seen = {}
+
+    monkeypatch.setattr(pipeline, "_video_size", lambda _path: (1280, 720))
+    monkeypatch.setattr(captions, "transcribe_words",
+                        lambda *args, **kwargs: [(0.1, 0.8, "hello")])
+
+    def fake_burn(video_path, ass_path, output_path, **kwargs):
+        seen.update(kwargs)
+        with open(output_path, "wb") as rendered:
+            rendered.write(b"rendered")
+        return output_path
+
+    monkeypatch.setattr(captions, "burn_captions", fake_burn)
+    pipeline.process_clip(str(src), str(out), do_reframe=False,
+                          do_captions=True, effects="letterbox",
+                          performance_mode="lite")
+    assert "h=45" in seen["video_filters"]
+    assert out.read_bytes() == b"rendered"

@@ -15,7 +15,8 @@ from .performance import ffmpeg_timeout, get_profile, run_ffmpeg
 
 
 def _mix_music_only(input_path: str, music_path: str, music_volume: float,
-                    music_has_voice: bool, output_path: str) -> str:
+                    music_has_voice: bool, output_path: str,
+                    cancel_cb=None) -> str:
     """Mix a music track under the clip's voice, video stream-copied.
 
     Used when neither reframing nor captions are requested, so the
@@ -30,7 +31,7 @@ def _mix_music_only(input_path: str, music_path: str, music_volume: float,
            "-c:v", "copy", "-c:a", "aac", "-shortest",
            "-movflags", "+faststart", output_path]
     result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),
-                          label="ffmpeg music mix")
+                          label="ffmpeg music mix", cancel_cb=cancel_cb)
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg music mix failed: {result.stderr[-300:]}")
     return output_path
@@ -58,7 +59,7 @@ def _render_effects_only(input_path: str, output_path: str,
                          music_path: str | None = None,
                          music_volume: float = 0.25,
                          music_has_voice: bool = True,
-                         performance_mode: str = "auto") -> str:
+                         performance_mode: str = "auto", cancel_cb=None) -> str:
     """Apply effects (and optional music) without reframing or
     captions, in one encode at the source frame size. Previously
     this combination silently dropped the effects: the no-reframe
@@ -81,7 +82,7 @@ def _render_effects_only(input_path: str, output_path: str,
                 "-c:a", "copy"]
     cmd += ["-movflags", "+faststart", output_path]
     result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),
-                        label="ffmpeg effects")
+                        label="ffmpeg effects", cancel_cb=cancel_cb)
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg effects failed: {result.stderr[-300:]}")
     return output_path
@@ -94,7 +95,8 @@ def _render_manual_layout(input_path: str, output_path: str,
                           music_path: str | None = None,
                           music_volume: float = 0.25,
                           music_has_voice: bool = True,
-                          performance_mode: str = "auto") -> str:
+                          performance_mode: str = "auto",
+                          cancel_cb=None) -> str:
     """Compose a manual video+webcam layout in one ffmpeg encode:
     split the source, crop/scale each frame, overlay them on the
     output canvas, then effects and caption burn-in, with the
@@ -130,7 +132,7 @@ def _render_manual_layout(input_path: str, output_path: str,
             "-c:a", "aac", "-shortest", "-movflags", "+faststart",
             output_path]
     result = run_ffmpeg(cmd, timeout=ffmpeg_timeout(),
-                        label="ffmpeg manual layout")
+                        label="ffmpeg manual layout", cancel_cb=cancel_cb)
     if result.returncode != 0:
         raise RuntimeError(
             f"ffmpeg manual layout failed: {result.stderr[-500:]}")
@@ -155,7 +157,8 @@ def process_clip(input_path: str, output_path: str,
                  framing_zoom: float = 1.0,
                  framing_keyframes=None,
                  caption_custom: dict | None = None,
-                 manual_layout: dict | None = None) -> str:
+                 manual_layout: dict | None = None,
+                 cancel_cb=None) -> str:
     """Process a clip with bounded-memory intermediates and one video encode.
 
     Transcription is performed on the source before re-framing. When both
@@ -229,6 +232,8 @@ def process_clip(input_path: str, output_path: str,
     span = 1.0 - base
 
     def _emit(frac: float, label: str) -> None:
+        if cancel_cb is not None:
+            cancel_cb()
         if progress_cb is not None:
             progress_cb(max(0.0, min(1.0, frac)), label)
 
@@ -292,7 +297,8 @@ def process_clip(input_path: str, output_path: str,
                 ass_path=ass_path, video_filters=vf,
                 music_path=music_path, music_volume=music_volume,
                 music_has_voice=music_has_voice,
-                performance_mode=performance_mode)
+                performance_mode=performance_mode,
+                cancel_cb=cancel_cb)
             _emit(base + span, "Manual frames composed")
             log(f"Manual layout ({manual.get('preset')}) encoded "
                 f"in {time.time() - step:.1f}s")
@@ -325,6 +331,7 @@ def process_clip(input_path: str, output_path: str,
                                    music_volume=music_volume,
                                    music_has_voice=music_has_voice,
                                    video_filters=vf,
+                                   cancel_cb=cancel_cb,
                                    progress_cb=lambda f: _emit(
                                        base + span * f, "Burning captions…"))
             log(f"Captions burned in {time.time() - step:.1f}s")
@@ -338,17 +345,21 @@ def process_clip(input_path: str, output_path: str,
                     input_path, current, vf,
                     music_path=music_path, music_volume=music_volume,
                     music_has_voice=music_has_voice,
-                    performance_mode=performance_mode)
+                    performance_mode=performance_mode,
+                    cancel_cb=cancel_cb)
                 log(f"Effects applied in {time.time() - step:.1f}s")
             elif music_path:
                 # Music only: no reframe, no captions — mix the track
                 # under the voice in one pass, video stream-copied.
                 current = os.path.join(work, "music.mp4")
                 _mix_music_only(input_path, music_path, music_volume,
-                                music_has_voice, current)
+                                music_has_voice, current,
+                                cancel_cb=cancel_cb)
             else:
                 current = input_path
 
+        if cancel_cb is not None:
+            cancel_cb()
         if os.path.abspath(current) != os.path.abspath(output_path):
             if os.path.abspath(current) == os.path.abspath(input_path):
                 # Pass-through mode must never move the user's original file.

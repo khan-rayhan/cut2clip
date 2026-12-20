@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import os
 import subprocess
 import sys
+import time
 
 
 @dataclass(frozen=True)
@@ -120,25 +121,61 @@ def ffmpeg_timeout(duration_s: float | None = None, *,
     return max(floor, min(ceiling, duration_s * multiplier))
 
 
-def run_ffmpeg(cmd: list, timeout: float, label: str = "ffmpeg"):
+def run_ffmpeg(cmd: list, timeout: float, label: str = "ffmpeg",
+               cancel_cb=None):
     """Run ffmpeg with a timeout, returning the CompletedProcess.
 
     The caller still checks ``returncode`` for its own error
     message; a timeout is converted to RuntimeError carrying the
     tail of ffmpeg's stderr so the failure is diagnosable instead
     of a silent hang."""
+    if cancel_cb is None:
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True,
+                                  timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            stderr = exc.stderr or ""
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode("utf-8", errors="replace")
+            tail = stderr.strip()[-300:]
+            message = f"{label} timed out after {timeout:.0f}s"
+            if tail:
+                message += f": {tail}"
+            raise RuntimeError(message) from exc
+
+    # Polling lets GUI workers cancel a long opaque FFmpeg pass. Keep
+    # communicate() as the reader so stdout/stderr cannot fill a pipe.
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + timeout
     try:
-        return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        stderr = exc.stderr or ""
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode("utf-8", errors="replace")
-        tail = stderr.strip()[-300:]
-        message = f"{label} timed out after {timeout:.0f}s"
-        if tail:
-            message += f": {tail}"
-        raise RuntimeError(message) from exc
+        while True:
+            if cancel_cb is not None:
+                cancel_cb()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            try:
+                stdout, stderr = proc.communicate(
+                    timeout=min(0.1, remaining))
+                return subprocess.CompletedProcess(
+                    cmd, proc.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                continue
+    except BaseException as exc:
+        if proc.poll() is None:
+            proc.kill()
+        _stdout, stderr = proc.communicate()
+        if isinstance(exc, subprocess.TimeoutExpired):
+            stderr = stderr or exc.stderr or ""
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode("utf-8", errors="replace")
+            tail = stderr.strip()[-300:]
+            message = f"{label} timed out after {timeout:.0f}s"
+            if tail:
+                message += f": {tail}"
+            raise RuntimeError(message) from exc
+        raise
 
 
 def ffmpeg_video_args(mode: str = "auto") -> list[str]:

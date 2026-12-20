@@ -11,6 +11,14 @@
   faster-whisper 1.2.1 needs an av API removed in av 14+.
 
 ### Fixed
+- Cancelling a clip now stops the running FFmpeg encode in
+  every path — manual layout, caption burn, effects-only,
+  music-only and local section cuts — instead of only being
+  noticed between steps; a cancelled clip's staged output is
+  never promoted. Settings are also flushed to disk on save
+  (QSettings.sync), and section downloads fall back to the
+  best combined stream with an MP4 remux when a video exposes
+  no MP4 streams, instead of failing format selection.
 - Effects are no longer silently dropped when reframing is
   off: the caption-only path applies the chosen effect before
   burning captions, and effects (with or without music) now
