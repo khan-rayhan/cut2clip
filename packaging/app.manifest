@@ -3,7 +3,7 @@
      asInvoker keeps UAC from prompting; DPI awareness stops the
      UI being bitmap-scaled on high-DPI displays. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="1.0.8.0" name="Cut2Clip" type="win32"/>
+  <assemblyIdentity version="1.0.9.0" name="Cut2Clip" type="win32"/>
   <description>Cut2Clip - turn long videos and live streams into short vertical clips</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>

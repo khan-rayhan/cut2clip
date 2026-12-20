@@ -1,6 +1,25 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.9] - 2026-12-21
+
+### Fixed
+- Live Monitor summary now counts live clips from the live
+  clips list instead of the finished-clips list, and refreshes
+  as live clips are added or removed.
+- Sidebar selected page now shows as a white rounded pill
+  with dark text on the lilac panel, instead of the Windows
+  system-blue highlight.
+
+### Changed
+- UI text cleaned up: removed duplicate hints and labels
+  (Source status line, Detect heading, Finished-clips hint,
+  Live Monitor subtitle and threshold chip) and shortened
+  wizard hints and per-page summaries to the essentials.
+- Live Monitor page tidied: threshold presets now sit beside
+  the spike-threshold control, Clear log beside the Monitor log
+  heading, Start Monitoring is larger and right-aligned, the
+  log/clips areas share space 3:2, and the status summary is a
+  white info card.
 
 ## [1.0.8] - 2026-12-21
 

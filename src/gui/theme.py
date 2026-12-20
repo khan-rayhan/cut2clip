@@ -193,15 +193,23 @@ QListWidget#nav {
     border-radius: 26px;
     padding: 8px;
     color: #4A2C6D;
+    selection-background-color: #FFFFFF;
+    selection-color: #4A2C6D;
+    outline: 0;
 }
 QListWidget#nav::item {
-    padding: 12px 10px;
-    font-weight: 700;
-    border-radius: 18px;
+    padding: 11px 14px;
+    font-weight: 600;
+    border-radius: 20px;
     color: #4A2C6D;
 }
-QListWidget#nav::item:selected { background: #FFFFFF; color: #4A2C6D; }
-QListWidget#nav::item:hover { background: rgba(255, 255, 255, 0.65); }
+QListWidget#nav::item:selected,
+QListWidget#nav::item:selected:active,
+QListWidget#nav::item:selected:!active {
+    background: #FFFFFF;
+    color: #4A2C6D;
+}
+QListWidget#nav::item:hover:!selected { background: rgba(255, 255, 255, 0.45); }
 QListWidget {
     background: rgba(255, 255, 255, 0.75);
     border: 3px solid #FFFFFF;

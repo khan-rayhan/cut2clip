@@ -85,6 +85,18 @@ def test_live_presets_clear_log_and_settings_reset(app):
     assert w.z_spin.value() == 2.5
     w.close()
 
+def test_live_summary_counts_live_clips_not_finished(app):
+    w = _window()
+    w.outputs_list.addItem("finished.mp4")
+    w.live_clips.addItem("live1.mp4")
+    w.live_clips.addItem("live2.mp4")
+    # rowsInserted refreshes the summary without a manual refresh.
+    assert "2 live clips" in w.live_detail_label.text()
+    assert "finished clips" not in w.live_detail_label.text()
+    w.live_clips.takeItem(0)
+    assert "1 live clips" in w.live_detail_label.text()
+    w.close()
+
 def test_effects_before_after_preview_updates(app):
     w = _window()
     assert not w.effect_before_label.pixmap().isNull()

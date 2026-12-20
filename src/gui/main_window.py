@@ -96,31 +96,6 @@ _CAPTION_CARDS = [
      '<font color="#00E5FF">HUGE</font>', "#101820"),
     ("Custom", "custom", "Your style", "#3A2A4A"),
 ]
-_CAPTION_DETAILS = {
-    "hormozi": "Big white words, spoken word in yellow.",
-    "mrbeast": "Extra-bold words with a bright green punch word.",
-    "tiktok": "Colourful word-by-word captions for TikTok/Reels.",
-    "karaoke": "Words light up as they are spoken.",
-    "neon": "Glowing neon highlight on the spoken word.",
-    "minimal": "Clean small captions, nothing shouting.",
-    "bangla": "Bold Bangla-friendly captions (Nirmala UI).",
-    "outline_pop": "Pink pop word with a strong outline.",
-    "gradient": "Each word a different colour (solid ramp).",
-    "custom": "Your font, colours, size, outline and glow below.",
-}
-_EFFECT_DETAILS = {
-    "none": "Clean video, no look applied.",
-    "zoom_punch": "Punch-in zoom every couple of seconds.",
-    "shake": "Short camera shake for energy.",
-    "flash": "Quick white flash accents.",
-    "blur_bg": "Blurred background fill around the frame.",
-    "vignette": "Darkened edges, focus in the middle.",
-    "grade": "Warm colour grade.",
-    "grain": "Film grain texture.",
-    "letterbox": "Cinematic black bars top and bottom.",
-    "cinematic": "Vignette + warm grade + grain together.",
-    "glow": "Soft glow over the whole frame.",
-}
 
 _EFFECT_CARDS = [
     ("None", "none", "—", "#EDE7F2"),
@@ -474,7 +449,8 @@ class MainWindow(QMainWindow):
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("nav")
         self.nav_list.setUniformItemSizes(True)
-        self.nav_list.setFixedWidth(150)
+        self.nav_list.setSpacing(4)
+        self.nav_list.setFixedWidth(168)
         self.nav_list.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         for label in ("Make Clips", "Live Monitor", "Settings"):
@@ -540,7 +516,8 @@ class MainWindow(QMainWindow):
         url_row.addWidget(self.detect_button)
         url_row.addWidget(self.upload_button)
         s1.addLayout(url_row)
-        self.info_label = QLabel("Paste a URL and press Detect.")
+        self.info_label = QLabel()
+        self.info_label.hide()
         self.info_label.setObjectName("info")
         self.info_label.setWordWrap(True)
         s1.addWidget(self.info_label)
@@ -885,8 +862,7 @@ class MainWindow(QMainWindow):
         # Uniform item sizes: the view skips measuring every item, so
         # long lists stay smooth.
         self.windows_empty_label = QLabel(
-            "No highlight windows yet — paste a URL or upload a "
-            "file above, then press Detect.")
+            "No windows yet — press Detect on step 1.")
         self.windows_empty_label.setObjectName("muted")
         self.windows_empty_label.setWordWrap(True)
         s4.addWidget(self.windows_empty_label)
@@ -984,7 +960,7 @@ class MainWindow(QMainWindow):
         self.clear_keyframes_button.setEnabled(False)
         self.clear_keyframes_button.clicked.connect(self._on_clear_keyframes)
         keyframe_row.addWidget(self.clear_keyframes_button)
-        self.keyframe_label = QLabel("No keyframes — framing follows Shift/Zoom.")
+        self.keyframe_label = QLabel("No keyframes")
         self.keyframe_label.setObjectName("muted")
         keyframe_row.addWidget(self.keyframe_label, 1)
         review_layout.addLayout(keyframe_row)
@@ -1109,7 +1085,7 @@ class MainWindow(QMainWindow):
         self._build_wizard(vod_layout, content, content_layout)
         self.pages.addWidget(self.vod_tab)
 
-        # ---- Tab 1: Live Monitor (unchanged) ----
+        # ---- Tab 1: Live Monitor ----
         self.live_tab = QWidget()
         live_outer = QVBoxLayout(self.live_tab)
         live_outer.setContentsMargins(8, 8, 8, 8)
@@ -1119,11 +1095,18 @@ class MainWindow(QMainWindow):
         live_panel.setProperty("variant", "peach")
         live_outer.addWidget(live_panel)
         live_layout = QVBoxLayout(live_panel)
-        live_layout.setSpacing(10)
-        live_layout.setContentsMargins(16, 14, 16, 14)
+        live_layout.setSpacing(12)
+        live_layout.setContentsMargins(20, 18, 20, 18)
+        # Header: title + plain-language subtitle on one row.
+        live_header = QHBoxLayout()
+        live_header.setSpacing(12)
         live_title = QLabel("Live Monitor")
         live_title.setObjectName("section")
-        live_layout.addWidget(live_title)
+        live_header.addWidget(live_title)
+        live_header.addStretch()
+        live_layout.addLayout(live_header)
+        # Controls: threshold + level + presets grouped together,
+        # Start button anchored right at a comfortable size.
         live_controls = QHBoxLayout()
         live_controls.setSpacing(8)
         _thr = QLabel("Spike threshold:")
@@ -1133,35 +1116,60 @@ class MainWindow(QMainWindow):
         self.z_spin.setRange(1.0, 5.0)
         self.z_spin.setSingleStep(0.5)
         self.z_spin.setValue(2.5)
+        self.z_spin.setFixedWidth(92)
+        self.z_spin.setMinimumHeight(38)
         self.z_spin.setToolTip(
             "How big a chat burst must be to cut a clip. "
             "Lower catches smaller moments; higher catches "
             "only the biggest ones. "
-            "Low is below 2.0, Medium 2.0–3.0, High above 3.0.")
+            "Low is below 2.0, Medium 2.0\u20133.0, High above 3.0.")
         self.z_level_label = QLabel()
-        self.z_level_label.setObjectName("muted")
+        self.z_level_label.setObjectName("chip")
         self.z_level_label.setText(self._z_level_text(self.z_spin.value()))
         self.z_spin.valueChanged.connect(self._on_z_changed)
         live_controls.addWidget(self.z_spin)
-        live_controls.addWidget(self.z_level_label)
+        self.z_level_label.hide()
+        live_controls.addSpacing(12)
+        self.live_preset_buttons = {}
+        for name, value in (("low", 1.5), ("medium", 2.5), ("high", 3.5)):
+            btn = QPushButton(name.capitalize())
+            btn.setObjectName("secondary")
+            btn.setMinimumWidth(84)
+            btn.setMinimumHeight(38)
+            btn.setToolTip(f"Spike threshold {value} ({name}).")
+            btn.clicked.connect(
+                lambda _c=False, v=value: self.z_spin.setValue(v))
+            live_controls.addWidget(btn)
+            self.live_preset_buttons[name] = btn
+        live_controls.addStretch()
         self.live_button = QPushButton("Start Monitoring")
         self.live_button.setObjectName("accent")
+        self.live_button.setMinimumWidth(180)
+        self.live_button.setMinimumHeight(42)
         self.live_button.setEnabled(False)
         self.live_button.clicked.connect(self._on_live_toggle)
         live_controls.addWidget(self.live_button)
-        live_controls.addStretch()
         live_layout.addLayout(live_controls)
+        # Log header row with Clear log beside its label.
+        log_header = QHBoxLayout()
+        log_header.setSpacing(8)
         _log_label = QLabel("Monitor log")
         _log_label.setObjectName("option")
-        live_layout.addWidget(_log_label)
+        log_header.addWidget(_log_label)
+        log_header.addStretch()
         self.live_log = QPlainTextEdit()
         self.live_log.setReadOnly(True)
         self.live_log.setPlaceholderText(
-            "Detect a live link on Make Clips step 1, then "
-            "Start Monitoring. Chat spikes and saved clips "
-            "will appear here.")
-        self.live_log.setMinimumHeight(140)
-        live_layout.addWidget(self.live_log, 1)
+"Chat spikes and saved clips appear here.")
+        self.clear_live_log_button = QPushButton("Clear log")
+        self.clear_live_log_button.setObjectName("secondary")
+        self.clear_live_log_button.setMinimumWidth(96)
+        self.clear_live_log_button.setMinimumHeight(34)
+        self.clear_live_log_button.clicked.connect(self.live_log.clear)
+        log_header.addWidget(self.clear_live_log_button)
+        live_layout.addLayout(log_header)
+        self.live_log.setMinimumHeight(120)
+        live_layout.addWidget(self.live_log, 3)
         self.live_progress = QProgressBar()
         self.live_progress.setVisible(False)
         self.live_progress.setMaximum(100)
@@ -1172,29 +1180,19 @@ class MainWindow(QMainWindow):
         live_layout.addWidget(_clips_label)
         self.live_clips = QListWidget()
         self.live_clips.setUniformItemSizes(True)
-        self.live_clips.setMinimumHeight(120)
-        live_layout.addWidget(self.live_clips, 1)
-        live_detail_row = QHBoxLayout()
-        live_detail_row.setSpacing(8)
-        self.live_preset_buttons = {}
-        for name, value in (("low", 1.5), ("medium", 2.5), ("high", 3.5)):
-            btn = QPushButton(name.capitalize())
-            btn.setObjectName("secondary")
-            btn.setToolTip(f"Spike threshold {value} ({name}).")
-            btn.clicked.connect(
-                lambda _c=False, v=value: self.z_spin.setValue(v))
-            live_detail_row.addWidget(btn)
-            self.live_preset_buttons[name] = btn
-        self.clear_live_log_button = QPushButton("Clear log")
-        self.clear_live_log_button.setObjectName("secondary")
-        self.clear_live_log_button.clicked.connect(self.live_log.clear)
-        live_detail_row.addWidget(self.clear_live_log_button)
-        live_detail_row.addStretch()
-        live_layout.addLayout(live_detail_row)
+        self.live_clips.setMinimumHeight(96)
+        live_layout.addWidget(self.live_clips, 2)
+        # Summary as a white info card so it reads as status.
         self.live_detail_label = QLabel()
-        self.live_detail_label.setObjectName("muted")
+        self.live_detail_label.setObjectName("info")
         self.live_detail_label.setWordWrap(True)
         live_layout.addWidget(self.live_detail_label)
+        # Live summary counts this list; keep it current as clips
+        # are added/removed (wizard details are built before this tab).
+        self.live_clips.model().rowsInserted.connect(
+            lambda *_a: self._refresh_page_details())
+        self.live_clips.model().rowsRemoved.connect(
+            lambda *_a: self._refresh_page_details())
         self.pages.addWidget(self.live_tab)
         self.pages.addWidget(self.settings_tab)
 
@@ -1213,12 +1211,12 @@ class MainWindow(QMainWindow):
     _WIZARD_STEPS = ("Source", "Detect", "Frame", "Caption",
                      "Effects", "Export")
     _WIZARD_HINTS = (
-        "Paste a live / pre-recorded link, or upload a file, then Detect.",
-        "Tick the moments you want. Preview picks the best windows.",
-        "Set the frame: auto crop, keyframes, or manual video + webcam frames.",
-        "Pick the caption style and language look.",
-        "Effects, background music and thumbnail for the finished clip.",
-        "Render the selected clips and open the finished files.",
+        "Paste a link or upload a file, then Detect.",
+        "Tick the moments you want.",
+        "Set the frame.",
+        "Pick a caption style.",
+        "Pick effects and music.",
+        "Render your clips.",
     )
 
     def _wizard_page(self, panel):
@@ -1263,7 +1261,6 @@ class MainWindow(QMainWindow):
         self._review_inner_layout.removeItem(self._extras_row)
 
         detect_panel, dl, dt = self._section("2 — Detect")
-        dl.addWidget(QLabel("Highlight windows found in your video:"))
         self.windows_list.setMinimumHeight(240)
         dl.addWidget(self.windows_empty_label)
         dl.addWidget(self.windows_list)
@@ -1284,7 +1281,8 @@ class MainWindow(QMainWindow):
             finished_title.setText("Finished clips")
         # One heading only: the old "Finished Clips (Double-Click
         # to Open):" line duplicates it inside Export.
-        self.finished_label.setText("Double-click a clip to open it.")
+        self.finished_label.setText("")
+        self.finished_label.hide()
         self.finished_label.setObjectName("muted")
         self.outputs_list.setMinimumHeight(220)
         xl.addLayout(self._vod_buttons)
@@ -1474,6 +1472,10 @@ class MainWindow(QMainWindow):
         self.zoom_slider.valueChanged.connect(lambda _v: self._refresh_page_details())
         self._refresh_page_details()
 
+    def _set_info(self, text: str) -> None:
+        self.info_label.setText(text)
+        self.info_label.setVisible(bool(text))
+
     @staticmethod
     def _set_label(label, text: str) -> None:
         if label is not None and label.text() != text:
@@ -1487,19 +1489,17 @@ class MainWindow(QMainWindow):
             host = QUrl(source).host() or os.path.basename(source) or source
             src = f"Source: {host}"
         else:
-            src = "No source yet — paste a live/pre-recorded link or upload a file."
+            src = "No source"
         self._set_label(self.source_detail_label,
-            f"{src} · Clip {self.duration_spin.value()}s · "
-            f"{self.aspect_combo.currentText()} · "
-            f"Language {self.language_combo.currentText()}")
+            f"{src} · {self.duration_spin.value()}s · "
+            f"{self.aspect_combo.currentText()}")
         total = self.windows_list.count()
         selected = sum(
             self.windows_list.item(i).checkState() == Qt.CheckState.Checked
             for i in range(total))
         self._set_label(self.detect_summary_label,
-            f"{selected} of {total} selected · each clip "
-            f"{self.duration_spin.value()}s" if total else
-            "No windows yet — Detect a pre-recorded video on step 1.")
+            f"{selected} of {total} selected" if total else
+            "No windows yet")
         for b in (self.select_all_button, self.select_none_button,
                   self.select_top3_button):
             b.setEnabled(total > 0)
@@ -1509,18 +1509,12 @@ class MainWindow(QMainWindow):
             self.process_button.setEnabled(selected > 0)
             self.auto_button.setEnabled(total > 0)
         self._set_label(self.frame_summary_label,
-            f"{self.aspect_combo.currentText()} · "
             f"Shift {self.offset_slider.value():+d}% · "
-            f"Zoom {self.zoom_slider.value()}% · "
-            f"{len(getattr(self, '_keyframes', []))} keyframes")
-        cap = self.caption_combo.currentData()
+            f"Zoom {self.zoom_slider.value()}%")
         self._set_label(self.caption_detail_label,
-            f"{self.caption_combo.currentText()} — "
-            f"{_CAPTION_DETAILS.get(cap, '')} "
-            f"Language: {self.language_combo.currentText()}.")
+            self.caption_combo.currentText())
         music = self.music_edit.text().strip()
-        music_text = (f"Music: {os.path.basename(music)} at "
-                      f"{self.music_volume_spin.value():.0%} (ducks under voice)"
+        music_text = (f"Music: {os.path.basename(music)}"
                       if music else "Music: none")
         if getattr(self, "_effect_preview_value", None) != self.effects_combo.currentData():
             self._effect_preview_value = self.effects_combo.currentData()
@@ -1530,26 +1524,19 @@ class MainWindow(QMainWindow):
             self._set_label(self.effect_after_caption,
                             f"With effect: {self.effects_combo.currentText()}")
         self._set_label(self.effects_detail_label,
-            f"{self.effects_combo.currentText()} — "
-            f"{_EFFECT_DETAILS.get(self.effects_combo.currentData(), '')} "
-            f"{music_text}. Thumbnail/audio buttons use the selected finished clip.")
+            f"{self.effects_combo.currentText()} · {music_text}")
         self._set_label(self.export_summary_label,
-            f"Recipe: {self.duration_spin.value()}s · "
+            f"{self.duration_spin.value()}s · "
             f"{self.aspect_combo.currentText()} · "
-            f"{self.caption_combo.currentText()} captions · "
-            f"{self.effects_combo.currentText()} effects · "
-            f"Whisper {self.model_combo.currentText()} · "
-            f"{selected} selected · {self.outputs_list.count()} finished · "
-            f"Save to: {self.out_edit.text().strip() or '(not set)'}")
+            f"{self.caption_combo.currentText()} · "
+            f"{self.effects_combo.currentText()} · "
+            f"{selected} selected · {self.outputs_list.count()} finished")
         live = getattr(self, "live_detail_label", None)
         if live is not None:
             self._set_label(live,
                 f"Threshold {self.z_spin.value():.1f} "
                 f"({self._z_level_text(self.z_spin.value())}) · "
-                f"clip {self.duration_spin.value()}s · "
-                f"{self.caption_combo.currentText()} captions · "
-                f"{self.outputs_list.count()} finished clips. "
-                "Detect a live link on Make Clips step 1 first.")
+                f"{self.live_clips.count()} live clips")
 
 
     @staticmethod
@@ -1613,7 +1600,7 @@ class MainWindow(QMainWindow):
 
     def _on_clear_source(self) -> None:
         self.url_edit.clear()
-        self.info_label.setText("Paste a URL and press Detect.")
+        self._set_info("")
         self._refresh_page_details()
 
     def _set_window_checks(self, mode: str) -> None:
@@ -1693,10 +1680,6 @@ class MainWindow(QMainWindow):
             not last and self._wizard_valid(step))
         self.wizard_next_button.setText("Next →")
         hint = self._WIZARD_HINTS[step]
-        if step == 0 and not self._wizard_valid(0):
-            hint += "  (Next unlocks once a link or file is set.)"
-        if step == 1 and not self._wizard_valid(1):
-            hint += "  (Press Detect on step 1 first.)"
         self.wizard_hint_label.setText(hint)
 
     def _apply_accessible_names(self) -> None:
@@ -1892,7 +1875,7 @@ class MainWindow(QMainWindow):
         self.auto_button.setEnabled(False)
         self.vod_progress.setVisible(True)
         self.vod_progress.setValue(0)
-        self.info_label.setText("Analyzing video…")
+        self._set_info("Analyzing video…")
         self.statusBar().showMessage("Analyzing video…")
         self._current_url = url
         worker = ProbeWorker(url)
@@ -1907,7 +1890,7 @@ class MainWindow(QMainWindow):
         kind = "LIVE" if info.is_live else "Pre-Recorded"
         heat = f", heatmap {len(info.heatmap)} points" if info.has_heatmap else ", no heatmap"
         dur = _fmt(info.duration) if info.duration else "live"
-        self.info_label.setText(f"{info.title or '(no title)'} — {kind}, {dur}{heat}")
+        self._set_info(f"{info.title or '(no title)'} — {kind}, {dur}{heat}")
         if info.is_live:
             self.live_button.setEnabled(True)
             self._show_page(1)
@@ -1917,7 +1900,7 @@ class MainWindow(QMainWindow):
 
     def _on_detect_failed(self, message: str) -> None:
         self.detect_button.setEnabled(True)
-        self.info_label.setText(f"Could not detect: {message}")
+        self._set_info(f"Could not detect: {message}")
         self.statusBar().showMessage("Detection failed.")
 
     def _load_windows(self) -> None:

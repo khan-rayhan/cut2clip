@@ -20,6 +20,7 @@ Install it, paste a link, and your clips are ready. Built with the
 GSD workflow — see `.planning/`.
 
 ## Status
+- **v1.0.9** (2026-12-21) — Live Monitor summary counts live clips correctly, sidebar selected page is a white pill on the lilac panel, UI text cleaned of duplicate hints/labels, and the Live Monitor page tidied (see CHANGELOG).
 - **v1.0.8** (2026-12-21) — step-by-step wizard, extended keyframe editor with live preview, manual video/webcam frame editor, trending caption/effects cards with before/after compare, effects preserved when reframing is off, cancellation through every render path, download format fallback, and release security automation (Dependabot, CodeQL, provenance attestation, SBOM, checksum) (see CHANGELOG).
 - **v1.0.7** (2026-12-16) — new full-shape app icon, professional window chrome (icon in title bar/taskbar, cream Windows 11 caption bar, rounded corners), installer/exe publisher metadata, and direct in-app yt-dlp updates that no longer wait for a Cut2Clip release (see CHANGELOG).
 - **v1.0.6** (2026-12-16) — Claymorphism look, clip length choice (10-120s, 40 by default), batch Cancel, platform and saved presets, keyframe timeline, thumbnail and audio extraction in Review, Ctrl+Alt+M live toggle, bundled yt-dlp 2026.12.12, the yt-dlp popup no longer repeats on every launch, and update/installer hardening (see CHANGELOG).
