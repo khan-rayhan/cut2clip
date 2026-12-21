@@ -4,13 +4,15 @@ Runs offscreen, so it works on CI runners with no display too.
 """
 
 import os
+import re
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
 PySide6 = pytest.importorskip("PySide6")
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtGui import QFontDatabase, QFontInfo  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from src.gui.theme import STYLE, apply_theme  # noqa: E402
 
@@ -50,7 +52,7 @@ def test_theme_stylesheet_is_classic():
     assert "QLabel#option" in sheet
     assert "QLabel#section" in sheet
     assert "font-weight: bold" in sheet
-    assert "Fredoka" in sheet and "Nunito" in sheet
+    assert 'font-family: "' in sheet
     assert "QLabel#chip" in sheet
     assert "QWidget#panel" in sheet
     assert "QListWidget::indicator" in sheet
@@ -63,6 +65,25 @@ def test_theme_stylesheet_is_classic():
     assert "QLabel#tagline" in sheet
     assert "font-size: 11px" in sheet
     assert "margin-top: -4px" in sheet
+
+
+def test_theme_uses_installed_single_font_families():
+    app = _app()
+    apply_theme(app)
+    sheet = app.styleSheet()
+    families = re.findall(r'font-family:\s*"([^"]+)";', sheet)
+    available = set(QFontDatabase.families())
+    assert len(families) == 3
+    assert all("," not in family for family in families)
+    if available:
+        assert all(family in available for family in families)
+        label = QLabel("Readable preview text")
+        label.show()
+        app.processEvents()
+        # Requested family must be one of the resolved families;
+        # QFontInfo may report a substituted alias (e.g. the
+        # "Sans Serif" system alias resolving to Noto Sans).
+        assert label.font().family() in families
 
 
 def test_down_arrow_asset_exists():

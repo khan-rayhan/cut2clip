@@ -1,5 +1,38 @@
 # Changelog
 
+## [Unreleased]
+
+## [1.0.10] - 2026-12-21
+
+### Fixed
+- Keyframe editor tool and preset buttons now share one
+  width per row on Windows fonts: each button's minimum is
+  normalised to the widest label in its row before the
+  layout distributes space, instead of Qt honouring every
+  label's different minimum. The editor also fits normal
+  window widths now: below 900 px the live preview stacks
+  under the controls instead of forcing a 960x720 minimum,
+  and the preview expands instead of a fixed 336 px width.
+- Scrolling the mouse wheel over a combo box, spin box or
+  slider no longer silently changes its value.
+- Clearing the finished-clip selection now resets the
+  preview to its empty state ("Select a finished clip to
+  preview.") instead of leaving the old clip on screen;
+  the preview also shows a loading placeholder.
+- Theme fonts resolve to a single installed family at
+  runtime (Fredoka/Nunito when present, system font
+  otherwise) instead of a CSS-style family list Qt QSS
+  does not support.
+- Taskbar button now shows the Cut2Clip icon instead of a
+  generic glyph: the Windows AppUserModelID is set before Qt
+  loads, and the window icon prefers the native multi-size
+  `icon.ico` (now bundled beside `app-icon.png`), falling
+  back to the PNG artwork.
+- Right-click context menus (e.g. in the Source URL field) now
+  use the Claymorphism theme -- white rounded menu, plum text,
+  pink highlight -- instead of the dark system menu with
+  unreadable purple text.
+
 ## [1.0.9] - 2026-12-21
 
 ### Fixed

@@ -13,20 +13,20 @@ come from this sheet via the ``variant`` dynamic property.
 import sys
 from pathlib import Path
 
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QFontDatabase, QPixmap
 
 STYLE = """
 QMainWindow, QWidget {
     background: transparent;
     color: #4A2C6D;
-    font-family: "Nunito", "Segoe UI", sans-serif;
+    font-family: {body_font};
     font-size: 13px;
 }
 QMainWindow { background: #FFF3E8; }
 QLabel { color: #4A2C6D; background: transparent; }
 QLabel#muted { color: #6B5585; }
 QLabel#section {
-    font-family: "Fredoka", "Nunito", "Segoe UI", sans-serif;
+    font-family: {heading_font};
     font-size: 16px;
     font-weight: bold;
     color: #4A2C6D;
@@ -245,7 +245,7 @@ QPlainTextEdit {
     border: 3px solid #FFFFFF;
     border-radius: 18px;
     color: #4A2C6D;
-    font-family: "Consolas", "Courier New", monospace;
+    font-family: {mono_font};
     padding: 8px;
 }
 QProgressBar {
@@ -326,6 +326,40 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
 QScrollArea { background: transparent; border: none; }
 QStatusBar { background: #FFF3E8; color: #6B5585; font-weight: 700; }
 QStatusBar::item { border: none; }
+QMenu {
+    background: #FFFFFF;
+    color: #4A2C6D;
+    border: 3px solid #E6E6FA;
+    border-radius: 16px;
+    padding: 6px;
+}
+QMenu::item {
+    background: transparent;
+    color: #4A2C6D;
+    padding: 8px 28px 8px 34px;
+    border-radius: 10px;
+}
+QMenu::item:selected {
+    background: #C22E63;
+    color: #FFFFFF;
+}
+QMenu::item:disabled {
+    background: transparent;
+    color: #8A76A3;
+}
+QMenu::separator {
+    height: 2px;
+    background: #EDE9FA;
+    margin: 5px 10px;
+}
+QMenu::icon {
+    padding-left: 8px;
+}
+QMenu::indicator {
+    width: 16px;
+    height: 16px;
+    margin-left: 8px;
+}
 QToolTip {
     background: #FFFFFF;
     color: #4A2C6D;
@@ -365,6 +399,27 @@ def _check_path() -> str:
     return _asset_path("check.png")
 
 
+def _available_font(*preferred: str, fixed: bool = False) -> str:
+    """Return one installed family; Qt QSS does not support CSS lists."""
+    families = {family.casefold(): family
+                for family in QFontDatabase.families()}
+    for name in preferred:
+        if name.casefold() in families:
+            return families[name.casefold()]
+    font_type = (QFontDatabase.SystemFont.FixedFont if fixed
+                 else QFontDatabase.SystemFont.GeneralFont)
+    system = QFontDatabase.systemFont(font_type).family()
+    if system.casefold() in families:
+        return families[system.casefold()]
+    # System aliases ("Sans Serif", "monospace") are not real
+    # installed families; fall back to a widely installed one.
+    for name in (("DejaVu Sans Mono", "Liberation Mono") if fixed
+                 else ("DejaVu Sans", "Liberation Sans", "Noto Sans")):
+        if name.casefold() in families:
+            return families[name.casefold()]
+    return system
+
+
 def logo_pixmap() -> QPixmap:
     """The header logo (rounded corners baked in), or null if missing."""
     path = _asset_path("logo.png")
@@ -373,7 +428,15 @@ def logo_pixmap() -> QPixmap:
 
 def apply_theme(app) -> None:
     """Apply the Cut2Clip theme to a QApplication."""
-    sheet = STYLE.replace("{arrow}", _arrow_path())
+    sheet = STYLE.replace(
+        "{body_font}", f'"{_available_font("Nunito", "Segoe UI", "Arial")}"')
+    sheet = sheet.replace(
+        "{heading_font}",
+        f'"{_available_font("Fredoka", "Nunito", "Segoe UI", "Arial")}"')
+    sheet = sheet.replace(
+        "{mono_font}",
+        f'"{_available_font("Consolas", "Courier New", fixed=True)}"')
+    sheet = sheet.replace("{arrow}", _arrow_path())
     sheet = sheet.replace("{up}", _up_path())
     sheet = sheet.replace("{check}", _check_path())
     app.setStyleSheet(sheet)

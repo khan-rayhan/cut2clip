@@ -35,13 +35,38 @@ _DWMWA_TEXT_COLOR = 36
 _DWMWCP_ROUND = 2
 
 
-def _icon_path() -> str:
+def _icon_candidates() -> list[Path]:
+    """Icon files in preference order, source and frozen layouts.
+
+    The native multi-size .ico comes first: Windows taskbar /
+    Alt-Tab pick the exact size from it, where a QIcon built
+    only from scaled PNG pixmaps can fall back to a generic
+    glyph. The spec bundles both files under ``src/gui``.
+    """
     here = Path(__file__).resolve().parent
-    candidates = [here / "app-icon.png"]
+    roots = [here]
     meipass = getattr(sys, "_MEIPASS", "")
     if meipass:
-        candidates.append(Path(meipass) / "src" / "gui" / "app-icon.png")
+        roots.append(Path(meipass) / "src" / "gui")
+        roots.append(Path(meipass))
+    if getattr(sys, "frozen", False):
+        roots.append(Path(sys.executable).resolve().parent)
+    candidates: list[Path] = []
+    for root in roots:
+        candidates.append(root / "icon.ico")
+    # Source checkout: packaging artwork beside src/.
+    candidates.append(here.parents[1] / "packaging" / "icon.ico")
+    for root in roots:
+        candidates.append(root / "app-icon.png")
+    unique: list[Path] = []
     for candidate in candidates:
+        if candidate not in unique:
+            unique.append(candidate)
+    return unique
+
+
+def _icon_path() -> str:
+    for candidate in _icon_candidates():
         if candidate.is_file():
             return candidate.as_posix()
     return ""
@@ -49,17 +74,25 @@ def _icon_path() -> str:
 
 def app_icon() -> QIcon:
     """Multi-size app icon for title bar, taskbar and Alt-Tab."""
-    path = _icon_path()
-    if not path:
-        return QIcon()
-    source = QPixmap(path)
-    if source.isNull():
-        return QIcon()
-    icon = QIcon()
-    for size in ICON_SIZES:
-        icon.addPixmap(source.scaled(
-            size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-    return icon
+    for candidate in _icon_candidates():
+        if not candidate.is_file():
+            continue
+        path = candidate.as_posix()
+        if path.lower().endswith(".ico"):
+            icon = QIcon(path)
+            if not icon.isNull() and icon.availableSizes():
+                return icon
+            continue  # no .ico plugin here; try the PNG next
+        source = QPixmap(path)
+        if source.isNull():
+            continue
+        icon = QIcon()
+        for size in ICON_SIZES:
+            icon.addPixmap(source.scaled(
+                size, size, Qt.KeepAspectRatio,
+                Qt.SmoothTransformation))
+        return icon
+    return QIcon()
 
 
 def _colorref(hex_colour: str) -> int:

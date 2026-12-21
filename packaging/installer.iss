@@ -6,7 +6,7 @@
 ; exe by cut2clip.spec, so the installer only copies files.
 ; Per-user install: no admin rights needed.
 
-#define AppVersion "1.0.9"
+#define AppVersion "1.0.10"
 
 [Setup]
 ; Stable AppId: keeps upgrades/uninstall identity consistent

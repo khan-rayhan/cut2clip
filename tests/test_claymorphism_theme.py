@@ -32,7 +32,9 @@ def test_claymorphism_palette_and_shape():
         assert colour in sheet
     assert "border: 3px solid #FFFFFF" in sheet
     assert "border-radius: 26px" in sheet
-    assert "Fredoka" in sheet and "Nunito" in sheet
+    # Font families are resolved at runtime; the raw stylesheet keeps
+    # placeholders so it can choose fonts installed on the current system.
+    assert "{heading_font}" in sheet and "{body_font}" in sheet
     assert "qfluentwidgets" not in sheet.lower()
 
 def test_primary_and_accent_contrast():
@@ -50,6 +52,18 @@ def test_focus_ring_and_disabled_contrast():
     fg = re.search(r"color:\s*(#[0-9A-Fa-f]{6})", rule).group(1)
     assert _contrast(fg, "#FFFFFF") >= 4.5
     assert "placeholder-text-color" in STYLE
+
+def test_context_menu_is_readable_claymorphism():
+    menu = _rule(STYLE, "QMenu")
+    assert "background: #FFFFFF" in menu
+    assert "color: #4A2C6D" in menu
+    assert "border-radius: 16px" in menu
+    selected = _rule(STYLE, "QMenu::item:selected")
+    assert "background: #C22E63" in selected
+    assert "color: #FFFFFF" in selected
+    disabled = _rule(STYLE, "QMenu::item:disabled")
+    fg = re.search(r"color:\s*(#[0-9A-Fa-f]{6})", disabled).group(1)
+    assert _contrast(fg, "#FFFFFF") >= 3.0
 
 def test_section_heading_and_empty_state(tmp_path):
     from src.gui.main_window import MainWindow

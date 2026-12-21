@@ -38,9 +38,17 @@ class _VideoArea(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._image: QImage | None = None
+        self._placeholder = "Select a finished clip to preview."
         self.drag_callback = None  # set by ClipPreview
         self._drag_start_x: int | None = None
         self.setMinimumHeight(240)
+        self.setAccessibleName("Clip preview")
+        self.setAccessibleDescription(self._placeholder)
+
+    def set_placeholder(self, text: str) -> None:
+        self._placeholder = text
+        self.setAccessibleDescription(text)
+        self.update()
 
     def set_frame(self, image: QImage | None) -> None:
         self._image = image
@@ -69,6 +77,12 @@ class _VideoArea(QWidget):
             x = (self.width() - scaled.width()) // 2
             y = (self.height() - scaled.height()) // 2
             painter.drawImage(x, y, scaled)
+        else:
+            painter.setPen(QColor("#FFFFFF"))
+            painter.drawText(
+                self.rect().adjusted(24, 24, -24, -24),
+                Qt.AlignmentFlag.AlignCenter,
+                self._placeholder)
         super().paintEvent(event)
 
 
@@ -234,6 +248,7 @@ class ClipPreview(QWidget):
         self.stop()
         self._path = path
         self._fallback = False
+        self._area.set_placeholder("Loading clip preview…")
         self._strip_label.setVisible(False)
         self._area.setVisible(True)
         self._area.set_frame(None)
@@ -245,6 +260,26 @@ class ClipPreview(QWidget):
         self._seek.setEnabled(True)
         self._player.setSource(QUrl.fromLocalFile(path))
         self._player.play()
+
+    def clear(self) -> None:
+        """Return to the helpful empty state after selection is cleared."""
+        self.stop()
+        self._path = None
+        self._duration_ms = 0
+        self._fallback = False
+        self._area.set_frame(None)
+        self._area.set_placeholder("Select a finished clip to preview.")
+        self._area.setVisible(True)
+        self._strip_label.setPixmap(QPixmap())
+        self._strip_label.setText(
+            "No preview yet — select a finished clip.")
+        self._strip_label.setVisible(False)
+        self._seek.setRange(0, 0)
+        self._seek.setValue(0)
+        self._seek.setEnabled(False)
+        self._play_button.setEnabled(False)
+        self._time_label.setText("00:00 / 00:00")
+        self.set_keyframes([])
 
     def stop(self) -> None:
         self._player.stop()

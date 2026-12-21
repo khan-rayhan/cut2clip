@@ -18,7 +18,28 @@ def _prepend_bundle_dir() -> None:
         os.environ["PATH"] = bundle + os.pathsep + os.environ.get("PATH", "")
 
 
+def _set_app_user_model_id_early() -> None:
+    """Windows taskbar identity, before Qt is even imported.
+
+    SetCurrentProcessExplicitAppUserModelID only takes effect
+    reliably when called before the first window (and ideally
+    before the GUI toolkit loads); doing it after importing Qt
+    widgets left the taskbar button grouped under a generic
+    host icon on some machines. Keep the id in sync with
+    ``window_chrome.APP_USER_MODEL_ID``.
+    """
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "RayhanKhan.Cut2Clip.1")
+    except Exception:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _set_app_user_model_id_early()
     _prepend_bundle_dir()
     # A directly-updated yt-dlp (user data dir) wins over the
     # bundled one; activate before anything imports yt_dlp.

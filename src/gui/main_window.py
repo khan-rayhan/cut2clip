@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import (QPoint, QRect, QRectF, QSettings,
+from PySide6.QtCore import (QEvent, QPoint, QRect, QRectF, QSettings,
                             QStandardPaths, Qt, QTimer, QUrl)
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QImage, QKeySequence, QLinearGradient,
     QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (
-    QApplication, QColorDialog, QComboBox, QFileDialog, QFontComboBox, QFrame,
+    QApplication, QAbstractSpinBox, QColorDialog, QComboBox, QFileDialog,
+    QFontComboBox, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QGridLayout, QScrollArea, QSlider, QSpinBox, QDoubleSpinBox, QStackedWidget,
@@ -292,6 +293,9 @@ class MainWindow(QMainWindow):
         self._hotkey_shortcut.activated.connect(
             self._hotkey_manager.trigger)
         self._build_ui()
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
         self._load_settings()
         # Device & GPU detection runs on a worker thread (see
         # _start_device_detection): it imports torch and can run
@@ -319,6 +323,13 @@ class MainWindow(QMainWindow):
         ]
 
     # ------------------------------------------------------------ UI
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt naming
+        """Keep wheel scrolling from silently changing option values."""
+        if event.type() == QEvent.Type.Wheel and isinstance(
+                watched, (QComboBox, QAbstractSpinBox, QSlider)):
+            return True
+        return super().eventFilter(watched, event)
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
         super().showEvent(event)
@@ -1853,6 +1864,9 @@ class MainWindow(QMainWindow):
                 "close again when it finishes.")
             event.ignore()
             return
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         super().closeEvent(event)
 
     # ------------------------------------------------------------ detect
@@ -2134,6 +2148,7 @@ class MainWindow(QMainWindow):
         clip, so switching clips clears them."""
         self._keyframes = []
         if item is None:
+            self.preview.clear()
             self.reframe_button.setEnabled(False)
             self.thumbnail_button.setEnabled(False)
             self.extract_audio_button.setEnabled(False)
@@ -2142,6 +2157,7 @@ class MainWindow(QMainWindow):
             return
         path = item.text()
         if not path or not os.path.isfile(path):
+            self.preview.clear()
             self.reframe_button.setEnabled(False)
             self.thumbnail_button.setEnabled(False)
             self.extract_audio_button.setEnabled(False)

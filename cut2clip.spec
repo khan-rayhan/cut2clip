@@ -25,7 +25,8 @@ datas = [(str(HERE / "models"), "models"),
          (str(HERE / "src" / "gui" / "up-arrow.png"), "src/gui"),
          (str(HERE / "src" / "gui" / "check.png"), "src/gui"),
          (str(HERE / "src" / "gui" / "logo.png"), "src/gui"),
-         (str(HERE / "src" / "gui" / "app-icon.png"), "src/gui")]
+         (str(HERE / "src" / "gui" / "app-icon.png"), "src/gui"),
+         (str(HERE / "packaging" / "icon.ico"), "src/gui")]
 
 binaries = []
 for tool in ("ffmpeg", "ffprobe"):

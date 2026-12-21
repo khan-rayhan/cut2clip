@@ -27,7 +27,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QGuiApplication, QImage,
                            QLinearGradient,
                            QPainter, QPainterPath, QPen)
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QGridLayout,
+from PySide6.QtWidgets import (QBoxLayout, QComboBox, QDoubleSpinBox, QGridLayout,
                                QHBoxLayout, QLabel, QListWidget,
                                QPushButton, QSizePolicy, QSlider, QSpinBox,
                                QVBoxLayout, QWidget)
@@ -405,9 +405,9 @@ class TimelineWidget(QWidget):
         self.default_hold = 0.0
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Keyframe editor")
-        self.setMinimumSize(960, 720)
+        self.setMinimumSize(0, 0)
 
-        outer = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
         outer.setContentsMargins(2, 2, 2, 0)
         outer.setSpacing(14)
         layout = QVBoxLayout()
@@ -415,7 +415,8 @@ class TimelineWidget(QWidget):
         # Tight top spacing so the left editor sits higher,
         # leaving the freed height to the keyframe list box.
         layout.setSpacing(7)
-        outer.addLayout(layout, 1)
+        self._editor_column = QWidget(self)
+        self._editor_column.setLayout(layout)
         title = QLabel("Keyframe editor")
         title.setObjectName("section")
         layout.addWidget(title)
@@ -527,7 +528,13 @@ class TimelineWidget(QWidget):
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(8)
+            minimum_width = max(button.sizeHint().width()
+                                for button in buttons)
             for button in buttons:
+                # Equal stretch alone leaves widths slightly uneven:
+                # Qt first honors each label's different size hint,
+                # then distributes only the remaining space equally.
+                button.setMinimumWidth(minimum_width)
                 button.setSizePolicy(
                     QSizePolicy.Policy.Expanding,
                     QSizePolicy.Policy.Preferred)
@@ -642,7 +649,9 @@ class TimelineWidget(QWidget):
         preview_panel = QVBoxLayout()
         preview_panel.setContentsMargins(0, 0, 0, 0)
         preview_panel.setSpacing(8)
-        self.live_preview = _LivePreviewCanvas(self)
+        self._preview_column = QWidget(self)
+        self._preview_column.setLayout(preview_panel)
+        self.live_preview = _LivePreviewCanvas(self._preview_column)
         preview_panel.addWidget(self.live_preview, 1)
         # Transport: compact Play + time, so the scrubber gets
         # a long clean track across most of the panel width.
@@ -698,9 +707,17 @@ class TimelineWidget(QWidget):
         self.preview_time_label.setFixedWidth(64)
         play_row.addWidget(self.preview_time_label)
         preview_panel.addLayout(play_row)
-        self.live_preview.setFixedWidth(336)
+        self.live_preview.setMinimumSize(320, 360)
+        self.live_preview.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                        QSizePolicy.Policy.Expanding)
         self.preview_scrub.setMinimumWidth(160)
-        outer.addLayout(preview_panel)
+        self._content_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._content_layout.setContentsMargins(0, 0, 0, 0)
+        self._content_layout.setSpacing(14)
+        self._content_layout.addWidget(self._editor_column, 2)
+        self._content_layout.addWidget(self._preview_column, 1)
+        outer.addLayout(self._content_layout, 1)
+        self._update_content_direction()
         self._preview_timer = QTimer(self)
         self._preview_timer.setInterval(50)
         self._preview_timer.timeout.connect(
@@ -709,6 +726,20 @@ class TimelineWidget(QWidget):
             self.set_keyframes(keyframes)
         else:
             self._refresh()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().resizeEvent(event)
+        self._update_content_direction()
+
+    def _update_content_direction(self) -> None:
+        """Stack preview and controls when the wizard page is narrow."""
+        if not hasattr(self, "_content_layout"):
+            return
+        direction = (QBoxLayout.Direction.LeftToRight
+                     if self.width() >= 900
+                     else QBoxLayout.Direction.TopToBottom)
+        if self._content_layout.direction() != direction:
+            self._content_layout.setDirection(direction)
 
     def _button(self, text, accessible, slot):
         button = QPushButton(text)

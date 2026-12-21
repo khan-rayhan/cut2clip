@@ -47,6 +47,25 @@ def test_icon_fills_whole_shape_no_blank_space():
         ROOT / "cut2clip.spec").read_text()
 
 
+def test_icon_candidates_prefer_native_ico():
+    candidates = window_chrome._icon_candidates()
+    names = [c.name for c in candidates]
+    assert names.index("icon.ico") < names.index("app-icon.png")
+    # The .ico is bundled beside the PNG in the frozen app.
+    spec = (ROOT / "cut2clip.spec").read_text()
+    assert '"packaging" / "icon.ico"), "src/gui"' in spec
+    assert window_chrome._icon_path().endswith("icon.ico")
+
+
+def test_app_user_model_id_set_before_qt_import():
+    # Taskbar identity must be set before Qt widgets load, or
+    # Windows can group the button under a generic host icon.
+    source = (ROOT / "src/gui_main.py").read_text()
+    assert source.index("_set_app_user_model_id_early()") < \
+        source.index("from PySide6.QtWidgets import QApplication")
+    assert window_chrome.APP_USER_MODEL_ID in source
+
+
 def test_colorref_is_bgr():
     assert window_chrome._colorref("#FFF3E8") == 0xE8F3FF
     assert window_chrome._colorref("#4A2C6D") == 0x6D2C4A
