@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Security
+- Updated the CodeQL workflow to `github/codeql-action` v4
+  (init and analyze), addressing the GHSA-r4rr-x8p7-qv2x
+  advisory in which registry and external repository tokens
+  given to `codeql-action/init` could be exposed through
+  later job steps, debug artifacts, or the Actions cache.
+  CI-only change; the app itself is unchanged.
+
 ## [1.0.10] - 2026-12-21
 
 ### Fixed
