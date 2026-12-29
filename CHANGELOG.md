@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Security
+- Updated the Windows release workflow to
+  `softprops/action-gh-release` v3 (Dependabot PR #8),
+  moving the release-attach step off the deprecated
+  Node 20 action runtime onto Node 24. CI-only change;
+  the app itself is unchanged.
 - Updated the CodeQL workflow to `github/codeql-action` v4
   (init and analyze), addressing the GHSA-r4rr-x8p7-qv2x
   advisory in which registry and external repository tokens
