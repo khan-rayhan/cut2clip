@@ -118,7 +118,7 @@ jobs:
 
       - name: Attach installer to a Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             installer\Cut2Clip-Setup-*.exe
