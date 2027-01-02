@@ -143,6 +143,59 @@ def test_editor_canvas_drag_moves_and_resizes(app):
     app.processEvents()
 
 
+def test_editor_stacks_narrow_and_drag_still_maps(app):
+    editor = ManualFramesEditor()
+    try:
+        # Side-by-side minimum was 590px (canvas 280 + side 300),
+        # which clipped the Frame page in a ~820px window. The
+        # editor must report a stacked minimum and reflow.
+        assert editor.minimumSizeHint().width() <= 400
+        editor.resize(480, 1100)
+        editor.show()
+        app.processEvents()
+        assert editor._stacked is True
+        assert editor._body_layout.direction().name == "TopToBottom"
+        # Canvas and controls each take the full editor width.
+        assert editor.canvas.width() == editor.width()
+        assert editor._side.width() == editor.width()
+        # Dragging after the reflow still maps pixels to the
+        # same fractions (canvas geometry is self-contained).
+        canvas = editor.canvas
+        rect = canvas.output_rect()
+        layout = editor.layout()
+        cx = rect.x() + (layout.webcam.dest.x
+                         + layout.webcam.dest.w / 2) * rect.width()
+        cy = rect.y() + (layout.webcam.dest.y
+                         + layout.webcam.dest.h / 2) * rect.height()
+        before = (layout.webcam.dest.x, layout.webcam.dest.y)
+
+        def mouse(kind, x, y):
+            return QMouseEvent(kind, QPointF(x, y),
+                               Qt.MouseButton.LeftButton,
+                               Qt.MouseButton.LeftButton,
+                               Qt.KeyboardModifier.NoModifier)
+
+        canvas.mousePressEvent(
+            mouse(QMouseEvent.Type.MouseButtonPress, cx, cy))
+        canvas.mouseMoveEvent(
+            mouse(QMouseEvent.Type.MouseMove,
+                  cx - rect.width() * 0.2, cy))
+        canvas.mouseReleaseEvent(
+            mouse(QMouseEvent.Type.MouseButtonRelease, cx, cy))
+        after = editor.layout().webcam.dest
+        assert after.x == pytest.approx(before[0] - 0.2, abs=0.02)
+        assert after.y == pytest.approx(before[1], abs=0.02)
+        # Back to wide: side-by-side again.
+        editor.resize(1000, 800)
+        app.processEvents()
+        assert editor._stacked is False
+        assert editor._body_layout.direction().name == "LeftToRight"
+    finally:
+        editor.close()
+        editor.deleteLater()
+        app.processEvents()
+
+
 def test_editor_frame_image_and_aspect(app):
     editor = ManualFramesEditor()
     img = QImage(320, 180, QImage.Format.Format_RGB32)

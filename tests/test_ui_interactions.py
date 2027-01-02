@@ -54,6 +54,10 @@ def test_keyframe_editor_can_fit_normal_window_width():
         editor.resize(760, 720)
         editor._update_content_direction()
         assert editor._content_layout.direction().name == "TopToBottom"
+        # Regression: equal-width rows once forced a ~1434px
+        # minimum, so stacking never triggered in the window
+        # and the right side clipped.
+        assert editor.minimumSizeHint().width() <= 700
         editor.resize(1000, 720)
         editor._update_content_direction()
         assert editor._content_layout.direction().name == "LeftToRight"

@@ -25,15 +25,19 @@ def _app():
 def test_theme_stylesheet_is_classic():
     """The Claymorphism theme (final, 2026-12-13): puffy pastel
     panels with thick white borders and 26px corners on a warm
-    cream page, solid colours only, darkened pink primary."""
+    cream page, translucent glass pastels over ambient glow,
+    darkened pink primary."""
     app = _app()
     apply_theme(app)
     sheet = app.styleSheet()
     assert "qlineargradient" not in sheet
     assert "#FFF3E8" in sheet  # cream page
-    for pastel in ("#FDE3DE", "#DCEFF7", "#E2F7E2", "#EDE9FA"):
+    for pastel in ("rgba(253, 227, 222, 0.52)",
+                   "rgba(220, 239, 247, 0.52)",
+                   "rgba(226, 247, 226, 0.52)",
+                   "rgba(237, 233, 250, 0.52)"):
         assert pastel in sheet
-    assert "border: 3px solid #FFFFFF" in sheet
+    assert "border: 3px solid rgba(255, 255, 255, 0.92)" in sheet
     assert "border-radius: 26px" in sheet
     assert "QPushButton#primary" in sheet
     assert "#C22E63" in sheet  # darkened pink, 5.43:1 on white

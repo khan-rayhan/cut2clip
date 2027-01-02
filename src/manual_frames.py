@@ -26,12 +26,12 @@ from __future__ import annotations
 import copy
 from dataclasses import asdict, dataclass, field
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout,
-                               QHBoxLayout, QLabel, QPushButton,
-                               QSizePolicy, QSpinBox, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox,
+                               QGridLayout, QHBoxLayout, QLabel,
+                               QPushButton, QSizePolicy, QSpinBox,
+                               QVBoxLayout, QWidget)
 
 MIN_FRAC = 0.05  # smallest frame edge, fraction of the canvas
 
@@ -259,7 +259,7 @@ class _FramesCanvas(QWidget):
         self.frame_image: QImage | None = None
         self.selected = "webcam"
         self._drag: dict | None = None
-        self.setMinimumSize(280, 400)
+        self.setMinimumSize(240, 320)
         self.setSizePolicy(QSizePolicy.Policy.Expanding,
                            QSizePolicy.Policy.Expanding)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -484,13 +484,44 @@ class ManualFramesEditor(QWidget):
     layout_changed = Signal()
     apply_requested = Signal()
 
+    # Below this editor width the canvas and controls stack
+    # (canvas above, controls below) instead of sitting side by
+    # side, so a narrow window never clips the Frame page.
+    _STACK_BELOW = 640
+    _STACKED_MIN_WIDTH = 360
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._syncing = False
+        self._stacked = None
+        self._spin_groups: list = []
         self.canvas = _FramesCanvas()
+        # Near-opaque inputs/buttons with a lilac border, like the
+        # keyframe editor: the theme's translucent white fill can
+        # wash out white-on-white on the review panel.
+        self.setStyleSheet(
+            "QComboBox, QSpinBox {"
+            " background: rgba(255, 255, 255, 0.88);"
+            " border: 3px solid #E6E6FA; border-radius: 16px;"
+            " padding: 8px 16px; color: #4A2C6D; }"
+            "QComboBox:focus, QSpinBox:focus {"
+            " border: 3px solid #C22E63; background: #FFFFFF; }"
+            "QPushButton#secondary {"
+            " background: rgba(255, 255, 255, 0.88);"
+            " border: 3px solid #E6E6FA; border-radius: 16px;"
+            " padding: 8px 16px; color: #4A2C6D;"
+            " font-weight: 700; }"
+            "QPushButton#secondary:hover { background: #FFFFFF; }"
+            "QPushButton#secondary:pressed {"
+            " background: #F3E8FF; }"
+            "QPushButton#secondary:focus {"
+            " border: 3px solid #4A2C6D; }")
 
         title = QLabel("Manual frames — video + webcam")
         title.setObjectName("chip")
+        title.setWordWrap(True)
+        title.setMinimumWidth(120)
+        self._title = title
         self.enable_check = QCheckBox("Use manual frames")
         self.enable_check.setAccessibleName("Use manual frames")
         self.enable_check.setToolTip(
@@ -509,6 +540,10 @@ class ManualFramesEditor(QWidget):
             "(e.g. the facecam corner).")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
+        # Wrapping text must not force a wide minimum.
+        hint.setMinimumWidth(0)
+        hint.setSizePolicy(QSizePolicy.Policy.Ignored,
+                           QSizePolicy.Policy.Preferred)
 
         controls = QVBoxLayout()
         controls.setSpacing(8)
@@ -541,6 +576,15 @@ class ManualFramesEditor(QWidget):
         controls.addWidget(QLabel("Frame:"))
         controls.addWidget(self.layer_combo)
 
+        # Long preset labels must not force the editor wide; the
+        # combo shrinks (text elides) in a narrow window instead.
+        for combo in (self.preset_combo, self.mode_combo,
+                      self.layer_combo):
+            combo.setMinimumContentsLength(12)
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy
+                .AdjustToMinimumContentsLengthWithIcon)
+
         self.webcam_check = QCheckBox("Show webcam frame")
         self.webcam_check.setChecked(True)
         self.webcam_check.setAccessibleName("Show webcam frame")
@@ -571,22 +615,23 @@ class ManualFramesEditor(QWidget):
         controls.addWidget(self.reset_button)
         controls.addStretch()
 
-        body = QHBoxLayout()
-        body.setSpacing(10)
-        body.addWidget(self.canvas, 1)
-        side = QWidget()
-        side.setLayout(controls)
-        side.setMinimumWidth(300)
-        side.setMaximumWidth(330)
-        body.addWidget(side)
+        self._body_layout = QBoxLayout(
+            QBoxLayout.Direction.LeftToRight)
+        self._body_layout.setSpacing(16)
+        self._body_layout.addWidget(self.canvas, 1)
+        self._side = QWidget()
+        self._side.setLayout(controls)
+        self._side.setMinimumWidth(300)
+        self._side.setMaximumWidth(330)
+        self._body_layout.addWidget(self._side)
 
         root = QVBoxLayout(self)
         root.setSpacing(8)
         root.setContentsMargins(0, 0, 0, 0)
         root.addLayout(header)
         root.addWidget(hint)
-        root.addLayout(body)
-        self.setMinimumHeight(520)
+        root.addLayout(self._body_layout)
+        self._update_direction()
 
         self.preset_combo.currentIndexChanged.connect(
             self._on_preset)
@@ -610,19 +655,75 @@ class ManualFramesEditor(QWidget):
     def _spin_group(self, layout: QVBoxLayout, label: str):
         layout.addWidget(QLabel(label))
         grid = QGridLayout()
-        grid.setSpacing(6)
+        grid.setSpacing(8)
+        pairs = []
         spins = []
-        for i, name in enumerate(("X", "Y", "W", "H")):
+        for name in ("X", "Y", "W", "H"):
             spin = QSpinBox()
             spin.setRange(0, 100)
             spin.setMinimumHeight(32)
-            spin.setMinimumWidth(58)
+            spin.setMinimumWidth(56)
             spin.setAccessibleName(f"{label} {name}")
-            grid.addWidget(QLabel(name), 0, i * 2)
-            grid.addWidget(spin, 0, i * 2 + 1)
+            pairs.append((QLabel(name), spin))
             spins.append(spin)
+        self._spin_groups.append((grid, pairs))
         layout.addLayout(grid)
         return spins
+
+    def _layout_spin_groups(self, stacked: bool) -> None:
+        """X/Y/W/H in one row wide, 2x2 when stacked narrow."""
+        for grid, pairs in self._spin_groups:
+            for label, spin in pairs:
+                grid.removeWidget(label)
+                grid.removeWidget(spin)
+            for i, (label, spin) in enumerate(pairs):
+                if stacked:
+                    row, col = divmod(i, 2)
+                else:
+                    row, col = 0, i
+                grid.addWidget(label, row, col * 2)
+                grid.addWidget(spin, row, col * 2 + 1)
+            grid.setColumnStretch(1, 1)
+            grid.setColumnStretch(3, 1)
+            grid.setColumnStretch(5, 0 if stacked else 1)
+            grid.setColumnStretch(7, 0 if stacked else 1)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().resizeEvent(event)
+        self._update_direction()
+
+    def _update_direction(self) -> None:
+        """Stack canvas above controls in a narrow editor."""
+        if not hasattr(self, "_body_layout"):
+            return
+        stacked = self.width() < self._STACK_BELOW
+        direction = (QBoxLayout.Direction.TopToBottom if stacked
+                     else QBoxLayout.Direction.LeftToRight)
+        if self._body_layout.direction() != direction:
+            self._body_layout.setDirection(direction)
+        if self._stacked != stacked:
+            self._stacked = stacked
+            if stacked:
+                self._side.setMinimumWidth(0)
+                self._side.setMaximumWidth(16777215)
+                self.canvas.setMinimumHeight(400)
+                self._title.setMinimumWidth(120)
+            else:
+                self._side.setMinimumWidth(300)
+                self._side.setMaximumWidth(330)
+                self.canvas.setMinimumHeight(320)
+                # Keep the chip on one line when there is room.
+                self._title.setMinimumWidth(280)
+            self._layout_spin_groups(stacked)
+            self.updateGeometry()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        # Report the stacked width even while wide, so the page
+        # layout is allowed to shrink the editor into stacking
+        # instead of clipping at the side-by-side minimum.
+        hint = super().minimumSizeHint()
+        return QSize(min(hint.width(), self._STACKED_MIN_WIDTH),
+                     hint.height())
 
     # -- public API ------------------------------------------------
     @property

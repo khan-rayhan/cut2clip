@@ -1,6 +1,55 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.11] - 2027-01-02
+
+### Changed
+- Soft glass look: panels, sidebar, step pills, inputs and
+  secondary buttons are now translucent with bright white
+  highlight borders, so the background shows through in
+  layers instead of sitting on flat opaque pastel. The
+  Claymorphism colours, pink primary and plum text are
+  unchanged, and text contrast stays above 4.5:1.
+- Ambient light: the flat cream background now carries
+  three soft radial pastel glows (peach, lilac and light
+  pink). The glow is rendered once to a cached image and
+  only redrawn when the window is resized, so video
+  preview performance is unaffected. There is no backdrop
+  blur; the layered translucent surfaces provide the glass
+  effect.
+- Clearer visual hierarchy: the Export step now has one
+  pink primary action ("Process Selected"); "Auto-Clip
+  Top 3" is a secondary button. Option labels use
+  semibold instead of bold and combo boxes use normal
+  weight, so headings and the primary action stand out.
+- UI font sizes are now exactly four -- 11, 13, 16 and
+  24 px -- instead of five.
+- Spacing and padding follow an 8-point grid across the
+  main window, settings, review, live monitor and
+  keyframe editor (margins, gaps, button/nav/chip/input
+  padding), replacing scattered 10/14/18 px values.
+
+### Fixed
+- Keyframe editor no longer forces a 1434 px minimum
+  width. Tool and preset buttons use an equal-unit grid
+  that reflows on narrow windows (Apply full width, tools
+  and presets in balanced rows), so the editor stacks
+  correctly below 900 px down to a 433 px minimum instead
+  of clipping the right side of the Frame page. Controls
+  are visible again on the white review panel -- secondary
+  buttons and inputs use near-opaque white with lilac
+  borders instead of washing out white-on-white -- and the
+  editor and preview sit in peach and lilac panels with
+  proper margins.
+- Manual frame editor stacks the canvas above its controls
+  below 640 px instead of clipping at narrow window
+  widths; the X/Y/W/H fields reflow into a 2x2 grid and
+  drag-to-frame mapping stays correct after the reflow
+  (regression-tested).
+- Wizard step pills ("1 Source" to "6 Export") no longer
+  clip their labels on narrow windows: when the measured
+  label widths do not fit one row, the pills reflow into
+  two rows of three with full labels; wide windows keep
+  the single row of six.
 
 ### Security
 - Updated the Windows release workflow to

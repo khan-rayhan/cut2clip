@@ -28,9 +28,13 @@ def _rule(sheet, selector):
 
 def test_claymorphism_palette_and_shape():
     sheet = STYLE
-    for colour in ("#FFF3E8", "#FDE3DE", "#DCEFF7", "#E2F7E2", "#EDE9FA"):
-        assert colour in sheet
-    assert "border: 3px solid #FFFFFF" in sheet
+    # Glass panels: same pastel hues, translucent so the ambient
+    # glow painted by the main window shows through.
+    assert "#FFF3E8" in sheet
+    for fill in ("rgba(253, 227, 222, 0.52)", "rgba(220, 239, 247, 0.52)",
+                 "rgba(226, 247, 226, 0.52)", "rgba(237, 233, 250, 0.52)"):
+        assert fill in sheet
+    assert "border: 3px solid rgba(255, 255, 255, 0.92)" in sheet
     assert "border-radius: 26px" in sheet
     # Font families are resolved at runtime; the raw stylesheet keeps
     # placeholders so it can choose fonts installed on the current system.

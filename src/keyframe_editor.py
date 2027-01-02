@@ -143,8 +143,9 @@ class _TimelineCanvas(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        # Clay panel: cream fill, thick white border, soft radius.
-        painter.setBrush(QColor(255, 247, 239))
+        # Clay panel: peach fill (visible on white/cream too),
+        # thick white border, soft radius.
+        painter.setBrush(QColor(253, 227, 222))
         painter.setPen(QPen(QColor(255, 255, 255), 3))
         painter.drawRoundedRect(2, 2, w - 4, h - 4, 16, 16)
         painter.setFont(QFont("Nunito", 8))
@@ -226,7 +227,7 @@ class _LivePreviewCanvas(QWidget):
         self.framing = (0.0, 0.0, 1.0)  # x, y, zoom
         self.aspect = 9.0 / 16.0
         self.time = 0.0
-        self.setMinimumSize(336, 360)
+        self.setMinimumSize(280, 320)
         self.setAccessibleName("Keyframe live preview")
         self.setAccessibleDescription(
             "Clip frame with the current framing crop outlined; "
@@ -256,10 +257,11 @@ class _LivePreviewCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
         x, y, zoom = self.framing
-        # Soft lilac clay panel, borderless.
-        painter.setBrush(QColor(241, 237, 251))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(0, 0, w, h, 20, 20)
+        # Soft glass layer inside the lilac preview panel:
+        # translucent white fill, white highlight border.
+        painter.setBrush(QColor(255, 255, 255, 90))
+        painter.setPen(QPen(QColor(255, 255, 255), 3))
+        painter.drawRoundedRect(2, 2, w - 4, h - 4, 20, 20)
 
         margin = 16
         box_w = w - 2 * margin
@@ -406,16 +408,44 @@ class TimelineWidget(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Keyframe editor")
         self.setMinimumSize(0, 0)
+        # Scoped surfaces: the app theme's translucent white
+        # secondary/input fills (rgba white 0.55/0.62, white
+        # border) vanish on the white review panel, leaving
+        # floating text and detached stepper arrows. Inside the
+        # editor use near-opaque white with a lilac-white border
+        # so every control reads as a clay pill on any panel.
+        self.setStyleSheet(
+            "QPushButton#secondary {"
+            " background: rgba(255, 255, 255, 0.88);"
+            " border: 3px solid #E6E6FA; border-radius: 18px;"
+            " padding: 8px 8px; color: #4A2C6D; font-weight: 700; }"
+            "QPushButton#secondary:hover { background: #FFFFFF;"
+            " border-color: #FFFFFF; }"
+            "QPushButton#secondary:pressed { background: #F3E8FF; }"
+            "QPushButton#secondary:focus {"
+            " border: 3px solid #4A2C6D; }"
+            "QPushButton#secondary:disabled {"
+            " background: rgba(255, 255, 255, 0.55);"
+            " border-color: rgba(230, 230, 250, 0.55);"
+            " color: #6B5585; }"
+            "QSpinBox, QDoubleSpinBox, QComboBox {"
+            " background: rgba(255, 255, 255, 0.92);"
+            " border: 3px solid #E6E6FA; border-radius: 16px;"
+            " padding: 8px 8px 8px 16px; color: #4A2C6D; }"
+            "QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {"
+            " border: 3px solid #C22E63; background: #FFFFFF; }")
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(2, 2, 2, 0)
-        outer.setSpacing(14)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(16)
         layout = QVBoxLayout()
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(16, 16, 16, 16)
         # Tight top spacing so the left editor sits higher,
         # leaving the freed height to the keyframe list box.
-        layout.setSpacing(7)
+        layout.setSpacing(8)
         self._editor_column = QWidget(self)
+        self._editor_column.setObjectName("panel")
+        self._editor_column.setProperty("variant", "peach")
         self._editor_column.setLayout(layout)
         title = QLabel("Keyframe editor")
         title.setObjectName("section")
@@ -449,11 +479,12 @@ class TimelineWidget(QWidget):
         self.keyframe_list.setUniformItemSizes(True)
         self.keyframe_list.setAlternatingRowColors(False)
         self.keyframe_list.setStyleSheet(
-            "QListWidget { background: #FFFFFF; color: #4A2C6D;"
-            " border: 2px solid #EFE3F5; border-radius: 14px;"
-            " padding: 4px; outline: none; }"
-            "QListWidget::item { padding: 5px 8px;"
-            " border-radius: 8px; }"
+            "QListWidget { background: rgba(255, 255, 255, 0.88);"
+            " color: #4A2C6D;"
+            " border: 3px solid #E6E6FA; border-radius: 18px;"
+            " padding: 8px; outline: none; }"
+            "QListWidget::item { padding: 8px;"
+            " border-radius: 12px; }"
             "QListWidget::item:selected { background: #F7DCE8;"
             " color: #4A2C6D; }")
         self.keyframe_list.currentRowChanged.connect(
@@ -463,8 +494,8 @@ class TimelineWidget(QWidget):
         # Detail / customization controls for the selected (or
         # next) keyframe.
         grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(10)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(8)
         for col in range(3):
             grid.setColumnStretch(col, 1)
         self.time_spin = _spin(0, self._max_time, 0, "s",
@@ -492,7 +523,7 @@ class TimelineWidget(QWidget):
         for i, (label, control) in enumerate(fields):
             row, col = divmod(i, 3)
             cell = QVBoxLayout()
-            cell.setSpacing(4)
+            cell.setSpacing(8)
             caption = QLabel(label)
             caption.setObjectName("muted")
             cell.addWidget(caption)
@@ -521,25 +552,25 @@ class TimelineWidget(QWidget):
             "Interpolated framing preview values")
         self.preview_label.hide()
 
-        # Grouped action rows: one job per row, equal-width
-        # buttons, consistent 8px gaps -- no crowded strip of
-        # differently-sized buttons.
-        def action_row(buttons, stretch=1):
-            row = QHBoxLayout()
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(8)
-            minimum_width = max(button.sizeHint().width()
-                                for button in buttons)
-            for button in buttons:
-                # Equal stretch alone leaves widths slightly uneven:
-                # Qt first honors each label's different size hint,
-                # then distributes only the remaining space equally.
-                button.setMinimumWidth(minimum_width)
-                button.setSizePolicy(
-                    QSizePolicy.Policy.Expanding,
-                    QSizePolicy.Policy.Preferred)
-                row.addWidget(button, stretch)
-            return row
+        # Grouped action rows: equal-unit grid columns, 8px
+        # gaps. (The old row set every button's minimum width
+        # to the widest label, so the editor's minimum width
+        # ballooned to ~1434px: narrow stacking never triggered
+        # and the right side clipped inside the window.)
+        # Long labels (Apply, Snap) span two units instead.
+        # _layout_button_rows() reflows to fewer columns when
+        # the editor stacks narrow, so nothing squeezes.
+        def action_grid():
+            grid = QGridLayout()
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setHorizontalSpacing(8)
+            grid.setVerticalSpacing(8)
+            return grid
+
+        self._main_grid = action_grid()
+        self._tools_grid = action_grid()
+        self._preset_grid = action_grid()
+        self._stacked = None
 
         self.add_button = self._button(
             "+ Add", "Add keyframe from detail controls",
@@ -566,7 +597,7 @@ class TimelineWidget(QWidget):
         self.apply_button.setStyleSheet(
             "QPushButton { background: #C22E63; color: #FFFFFF;"
             " border: 3px solid #FFFFFF; border-radius: 18px;"
-            " padding: 9px 20px; font-weight: 800; }"
+            " padding: 8px 16px; font-weight: 800; }"
             "QPushButton:hover { background: #A82655;"
             " color: #FFFFFF; border-color: #FFFFFF; }"
             "QPushButton:pressed { background: #8F1F49;"
@@ -578,23 +609,9 @@ class TimelineWidget(QWidget):
         self._btn_add = self.add_button
         self._btn_remove = self.delete_button
         self._btn_reset = self.reset_button
-        # Row 1: main actions, Apply wider at the end.
-        main_row = QHBoxLayout()
-        main_row.setContentsMargins(0, 0, 0, 0)
-        main_row.setSpacing(8)
-        for button in (self.add_button, self.duplicate_button,
-                       self.delete_button, self.reset_button,
-                       self.apply_button):
-            button.setFixedHeight(44)
-        for button in (self.add_button, self.duplicate_button,
-                       self.delete_button, self.reset_button):
-            button.setSizePolicy(QSizePolicy.Policy.Expanding,
-                                 QSizePolicy.Policy.Fixed)
-            main_row.addWidget(button, 1)
-        self.apply_button.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        main_row.addWidget(self.apply_button, 2)
-        layout.addLayout(main_row)
+        # Row 1: main actions, Apply spans two units at the end
+        # (full-width second row when stacked narrow).
+        layout.addLayout(self._main_grid)
 
         # Row 2: edit tools in three groups -- history,
         # clipboard, playhead -- all the same height/width.
@@ -618,10 +635,7 @@ class TimelineWidget(QWidget):
         self.nudge_forward_button = self._tool_button(
             "0.1s \u25b6", "Nudge selected keyframe 0.1s later",
             lambda: self.nudge_selected(0.1))
-        layout.addLayout(action_row([
-            self.undo_button, self.redo_button, self.copy_button,
-            self.paste_button, self.snap_button,
-            self.nudge_back_button, self.nudge_forward_button]))
+        layout.addLayout(self._tools_grid)
 
         # Row 3: preset moves, label on its own line above six
         # equal buttons so nothing squeezes.
@@ -641,15 +655,21 @@ class TimelineWidget(QWidget):
                 lambda _checked=False, n=name: self.apply_preset(n))
             self.preset_buttons[name] = button
             preset_list.append(button)
-        layout.addLayout(action_row(preset_list))
+        self._preset_list = preset_list
+        layout.addLayout(self._preset_grid)
+        # Top-pack the controls; extra height goes to the list
+        # (capped) and then this stretch, not into row gaps.
+        layout.addStretch(1)
 
         # Live preview beside the editor: clean Source/Output
         # panel with one tidy transport row under it --
         # Play, scrubber, current / total time.
         preview_panel = QVBoxLayout()
-        preview_panel.setContentsMargins(0, 0, 0, 0)
+        preview_panel.setContentsMargins(16, 16, 16, 16)
         preview_panel.setSpacing(8)
         self._preview_column = QWidget(self)
+        self._preview_column.setObjectName("panel")
+        self._preview_column.setProperty("variant", "lilac")
         self._preview_column.setLayout(preview_panel)
         self.live_preview = _LivePreviewCanvas(self._preview_column)
         preview_panel.addWidget(self.live_preview, 1)
@@ -663,7 +683,12 @@ class TimelineWidget(QWidget):
             self.toggle_preview_play)
         # Compact pill: theme button padding would clip "Play".
         self.preview_play_button.setStyleSheet(
-            "QPushButton { padding: 4px 6px; }")
+            "QPushButton { padding: 4px 6px;"
+            " background: rgba(255, 255, 255, 0.88);"
+            " border: 3px solid #E6E6FA; border-radius: 16px;"
+            " color: #4A2C6D; font-weight: 700; }"
+            "QPushButton:hover { background: #FFFFFF;"
+            " border-color: #FFFFFF; }")
         self.preview_play_button.setMinimumWidth(64)
         self.preview_play_button.setFixedWidth(64)
         self.preview_play_button.setMinimumHeight(32)
@@ -707,15 +732,15 @@ class TimelineWidget(QWidget):
         self.preview_time_label.setFixedWidth(64)
         play_row.addWidget(self.preview_time_label)
         preview_panel.addLayout(play_row)
-        self.live_preview.setMinimumSize(320, 360)
+        self.live_preview.setMinimumSize(280, 320)
         self.live_preview.setSizePolicy(QSizePolicy.Policy.Expanding,
                                         QSizePolicy.Policy.Expanding)
-        self.preview_scrub.setMinimumWidth(160)
+        self.preview_scrub.setMinimumWidth(120)
         self._content_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._content_layout.setContentsMargins(0, 0, 0, 0)
-        self._content_layout.setSpacing(14)
-        self._content_layout.addWidget(self._editor_column, 2)
-        self._content_layout.addWidget(self._preview_column, 1)
+        self._content_layout.setSpacing(16)
+        self._content_layout.addWidget(self._editor_column, 5)
+        self._content_layout.addWidget(self._preview_column, 3)
         outer.addLayout(self._content_layout, 1)
         self._update_content_direction()
         self._preview_timer = QTimer(self)
@@ -735,17 +760,75 @@ class TimelineWidget(QWidget):
         """Stack preview and controls when the wizard page is narrow."""
         if not hasattr(self, "_content_layout"):
             return
-        direction = (QBoxLayout.Direction.LeftToRight
-                     if self.width() >= 900
-                     else QBoxLayout.Direction.TopToBottom)
+        stacked = self.width() < 900
+        direction = (QBoxLayout.Direction.TopToBottom if stacked
+                     else QBoxLayout.Direction.LeftToRight)
         if self._content_layout.direction() != direction:
             self._content_layout.setDirection(direction)
+        if self._stacked != stacked:
+            self._stacked = stacked
+            self._layout_button_rows(stacked)
+
+    def _layout_button_rows(self, stacked: bool) -> None:
+        """Place action buttons on equal-unit grids.
+
+        Wide: one row per group, Apply/Snap span two units.
+        Stacked narrow: fewer columns, extra rows, so labels
+        never squeeze or clip at small window widths.
+        """
+        main = [self.add_button, self.duplicate_button,
+                self.delete_button, self.reset_button]
+        tools = [self.undo_button, self.redo_button,
+                 self.copy_button, self.paste_button]
+        nudges = [self.nudge_back_button,
+                  self.nudge_forward_button]
+        if stacked:
+            specs = [
+                (self._main_grid, 4,
+                 [(b, 0, i, 1) for i, b in enumerate(main)]
+                 + [(self.apply_button, 1, 0, 4)]),
+                (self._tools_grid, 4,
+                 [(b, 0, i, 1) for i, b in enumerate(tools)]
+                 + [(self.snap_button, 1, 0, 2)]
+                 + [(b, 1, 2 + i, 1)
+                    for i, b in enumerate(nudges)]),
+                (self._preset_grid, 3,
+                 [(b, i // 3, i % 3, 1)
+                  for i, b in enumerate(self._preset_list)]),
+            ]
+        else:
+            specs = [
+                (self._main_grid, 6,
+                 [(b, 0, i, 1) for i, b in enumerate(main)]
+                 + [(self.apply_button, 0, 4, 2)]),
+                (self._tools_grid, 8,
+                 [(b, 0, i, 1) for i, b in enumerate(tools)]
+                 + [(self.snap_button, 0, 4, 2)]
+                 + [(b, 0, 6 + i, 1)
+                    for i, b in enumerate(nudges)]),
+                (self._preset_grid, 6,
+                 [(b, 0, i, 1)
+                  for i, b in enumerate(self._preset_list)]),
+            ]
+        for grid, columns, placements in specs:
+            for button, _row, _col, _span in placements:
+                grid.removeWidget(button)
+                button.setMinimumWidth(0)
+                button.setFixedHeight(44)
+                button.setSizePolicy(
+                    QSizePolicy.Policy.Expanding,
+                    QSizePolicy.Policy.Fixed)
+            for col in range(8):
+                grid.setColumnStretch(
+                    col, 1 if col < columns else 0)
+            for button, row, col, span in placements:
+                grid.addWidget(button, row, col, 1, span)
 
     def _button(self, text, accessible, slot):
         button = QPushButton(text)
         button.setObjectName("secondary")
         button.setMinimumHeight(44)
-        button.setMinimumWidth(104)
+        button.setMinimumWidth(0)
         button.setAccessibleName(accessible)
         button.setToolTip(accessible)
         button.clicked.connect(slot)

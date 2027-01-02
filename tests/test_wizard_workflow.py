@@ -67,6 +67,24 @@ def test_validation_and_navigation(app):
     assert w.wizard_stack.currentIndex() == 0
     w.close()
 
+def test_step_pills_reflow_narrow(app):
+    """Narrow window: pills wrap to two rows of three so the
+    full labels fit; wide window: one row of six."""
+    from PySide6.QtGui import QFontMetrics
+    w = _window()
+    w.show()
+    w.resize(760, 900)
+    app.processEvents()
+    assert w._wizard_indicator_columns == 3
+    for btn in w.wizard_step_buttons:
+        needed = QFontMetrics(btn.font()).horizontalAdvance(
+            btn.text()) + 38  # QSS padding + border
+        assert btn.width() >= needed, btn.text()
+    w.resize(1280, 900)
+    app.processEvents()
+    assert w._wizard_indicator_columns == 6
+    w.close()
+
 def test_last_step_has_no_next(app):
     w = _window()
     w.url_edit.setText("x")

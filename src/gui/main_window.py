@@ -7,15 +7,16 @@ import os
 from PySide6.QtCore import (QEvent, QPoint, QRect, QRectF, QSettings,
                             QStandardPaths, Qt, QTimer, QUrl)
 from PySide6.QtGui import (
-    QColor, QDesktopServices, QFont, QImage, QKeySequence, QLinearGradient,
-    QPainter, QPainterPath, QPen, QPixmap, QShortcut)
+    QColor, QDesktopServices, QFont, QFontMetrics, QImage, QKeySequence,
+    QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+    QRadialGradient, QShortcut)
 from PySide6.QtWidgets import (
     QApplication, QAbstractSpinBox, QColorDialog, QComboBox, QFileDialog,
     QFontComboBox, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QGridLayout, QScrollArea, QSlider, QSpinBox, QDoubleSpinBox, QStackedWidget,
-    QVBoxLayout, QWidget)
+    QGridLayout, QScrollArea, QSizePolicy, QSlider, QSpinBox,
+    QDoubleSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import (__version__, audio_separation, captions, device_info,
                 highlights, ingestion, platform_presets, presets,
@@ -143,7 +144,7 @@ def _preset_cards(cards, on_pick, columns=5):
         thumb.setStyleSheet(
             f"background: {bg}; color: {_contrasting_text(bg)};"
             " border-radius: 9px;"
-            " font-size: 15px; font-weight: 800; padding: 4px;")
+            " font-size: 16px; font-weight: 800; padding: 4px;")
         thumb.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         name = QLabel(label)
         name.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -343,6 +344,42 @@ class MainWindow(QMainWindow):
             # newer version is actually found.
             QTimer.singleShot(3000, self._silent_update_checks)
 
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().resizeEvent(event)
+        self._layout_step_pills()
+
+    def _layout_step_pills(self) -> None:
+        """Wizard step pills: one row of six when they fit, two
+        rows of three when they would clip.
+
+        QPushButton's size hint under-reports the themed width
+        (QSS padding/border are not counted), so measure the
+        label text directly and add padding (16px a side),
+        border (3px a side) and a safety margin for wider
+        Windows fonts (Fredoka/Segoe UI vs the test font).
+        """
+        indicator = getattr(self, "_wizard_indicator", None)
+        buttons = getattr(self, "wizard_step_buttons", None)
+        if indicator is None or not buttons:
+            return
+        widest = max(
+            QFontMetrics(btn.font()).horizontalAdvance(btn.text())
+            for btn in buttons)
+        pill = widest + 38 + 16
+        # Content width beside the 168px sidebar: window minus
+        # page margins (32) and the nav spacing (16).
+        available = self.width() - 216
+        columns = 6 if available >= 6 * pill + 5 * 8 + 16 else 3
+        if columns == self._wizard_indicator_columns:
+            return
+        self._wizard_indicator_columns = columns
+        for btn in buttons:
+            indicator.removeWidget(btn)
+        for i, btn in enumerate(buttons):
+            indicator.addWidget(btn, i // columns, i % columns)
+        for col in range(6):
+            indicator.setColumnStretch(col, 1 if col < columns else 0)
+
     # ------------------------------------------------------------ drag & drop
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt naming
@@ -378,12 +415,46 @@ class MainWindow(QMainWindow):
         else:
             super().dropEvent(event)
 
+    # Cached ambient-glow background pixmap, keyed by window size;
+    # rebuilt only on resize, blitted on every repaint.
+    _bg_cache: QPixmap | None = None
+    _bg_key: tuple[int, int] | None = None
+
+    def _background(self) -> QPixmap:
+        """Cream page with three soft radial pastel glows (peach
+        top-left, lilac right, light pink bottom). The translucent
+        glass panels let the glow show through; there is no
+        backdrop blur (PySide6 QSS cannot do it)."""
+        key = (self.width(), self.height())
+        if self._bg_cache is not None and self._bg_key == key:
+            return self._bg_cache
+        pix = QPixmap(self.size())
+        pix.fill(QColor("#FFF3E8"))
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = key
+        glows = [
+            (0.10 * w, -0.05 * h, 0.72 * w, (255, 170, 128), 105),
+            (1.02 * w, 0.30 * h, 0.68 * w, (190, 168, 250), 100),
+            (0.55 * w, 1.10 * h, 0.60 * w, (255, 183, 197), 70),
+        ]
+        for cx, cy, radius, (r, g, b), alpha in glows:
+            grad = QRadialGradient(cx, cy, radius)
+            grad.setColorAt(0.0, QColor(r, g, b, alpha))
+            grad.setColorAt(0.55, QColor(r, g, b, alpha // 3))
+            grad.setColorAt(1.0, QColor(r, g, b, 0))
+            painter.fillRect(pix.rect(), grad)
+        painter.end()
+        self._bg_cache, self._bg_key = pix, key
+        return pix
+
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        """Claymorphism page: warm cream background with a soft
-        offset shadow behind each pastel panel (the puffy clay
-        lift). Panel fills/borders are painted by the theme."""
+        """Claymorphism page: cream background with soft ambient
+        pastel glows and a soft offset shadow behind each glass
+        panel (the puffy clay lift). Panel fills/borders are
+        painted by the theme."""
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#FFF3E8"))
+        painter.drawPixmap(0, 0, self._background())
         for widget, radius in self._glass:
             if not widget.isVisible():
                 continue
@@ -418,7 +489,7 @@ class MainWindow(QMainWindow):
         panel.setProperty("variant", variants.get(title, "peach"))
         panel_layout = QVBoxLayout(panel)
         panel_layout.setSpacing(8)
-        panel_layout.setContentsMargins(16, 14, 16, 14)
+        panel_layout.setContentsMargins(16, 16, 16, 16)
         title_label = QLabel(title)
         title_label.setObjectName("section")
         panel_layout.addWidget(title_label)
@@ -427,8 +498,8 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         layout = QVBoxLayout(central)
-        layout.setSpacing(12)
-        layout.setContentsMargins(18, 16, 18, 12)
+        layout.setSpacing(16)
+        layout.setContentsMargins(16, 16, 16, 16)
 
         self.hero_label = QLabel()
         self.hero_label.setObjectName("hero")
@@ -476,7 +547,7 @@ class MainWindow(QMainWindow):
         # so the order stays Make Clips, Live Monitor, Settings.
         self.settings_tab = QWidget()
         settings_layout = QVBoxLayout(self.settings_tab)
-        settings_layout.setSpacing(10)
+        settings_layout.setSpacing(8)
         settings_layout.setContentsMargins(8, 8, 8, 8)
 
         # ---- Tab 0: the flow page, one scrollable page ----
@@ -498,7 +569,7 @@ class MainWindow(QMainWindow):
         self._scroll.verticalScrollBar().valueChanged.connect(self.update)
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        content_layout.setSpacing(10)
+        content_layout.setSpacing(8)
         content_layout.setContentsMargins(8, 8, 8, 8)
         # Section panels, in flow order — tests read the titles from
         # this list to assert the page order.
@@ -729,7 +800,7 @@ class MainWindow(QMainWindow):
         self.caption_custom_panel = QWidget()
         custom_layout = QVBoxLayout(self.caption_custom_panel)
         custom_layout.setContentsMargins(0, 4, 0, 0)
-        custom_layout.setSpacing(6)
+        custom_layout.setSpacing(8)
         font_row = QHBoxLayout()
         font_row.setSpacing(8)
         font_label = QLabel("Font:")
@@ -888,7 +959,7 @@ class MainWindow(QMainWindow):
         self.process_button.clicked.connect(self._on_process_selected)
         vod_buttons.addWidget(self.process_button)
         self.auto_button = QPushButton("Auto-Clip Top 3")
-        self.auto_button.setObjectName("primary")
+        self.auto_button.setObjectName("secondary")
         self.auto_button.setEnabled(False)
         self.auto_button.setToolTip(
             "Process the top 3 highlight windows automatically, "
@@ -921,7 +992,7 @@ class MainWindow(QMainWindow):
         self.review_panel.setProperty("variant", "white")
         review_layout = QVBoxLayout(self.review_panel)
         review_layout.setSpacing(8)
-        review_layout.setContentsMargins(12, 10, 12, 10)
+        review_layout.setContentsMargins(16, 8, 16, 8)
         self.preview = ClipPreview()
         self.preview.on_drag = self._on_preview_drag
         self.preview.on_frame = self._on_preview_frame
@@ -1106,11 +1177,11 @@ class MainWindow(QMainWindow):
         live_panel.setProperty("variant", "peach")
         live_outer.addWidget(live_panel)
         live_layout = QVBoxLayout(live_panel)
-        live_layout.setSpacing(12)
-        live_layout.setContentsMargins(20, 18, 20, 18)
+        live_layout.setSpacing(16)
+        live_layout.setContentsMargins(16, 16, 16, 16)
         # Header: title + plain-language subtitle on one row.
         live_header = QHBoxLayout()
-        live_header.setSpacing(12)
+        live_header.setSpacing(16)
         live_title = QLabel("Live Monitor")
         live_title.setObjectName("section")
         live_header.addWidget(live_title)
@@ -1208,7 +1279,7 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.settings_tab)
 
         nav_row = QHBoxLayout()
-        nav_row.setSpacing(12)
+        nav_row.setSpacing(16)
         nav_row.setContentsMargins(0, 0, 0, 0)
         nav_row.addWidget(self.nav_list)
         nav_row.addWidget(self.pages, 1)
@@ -1233,7 +1304,7 @@ class MainWindow(QMainWindow):
     def _wizard_page(self, panel):
         page = QWidget()
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(8, 4, 8, 4)
+        lay.setContentsMargins(8, 8, 8, 8)
         lay.addWidget(panel, 1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -1318,17 +1389,23 @@ class MainWindow(QMainWindow):
         content.deleteLater()
 
         # Step indicator: numbered pills, current one primary.
-        indicator = QHBoxLayout()
-        indicator.setSpacing(6)
+        # A grid so narrow windows reflow to two rows of three
+        # instead of squeezing the labels until they clip.
+        indicator = QGridLayout()
+        indicator.setSpacing(8)
         indicator.setContentsMargins(8, 8, 8, 0)
+        self._wizard_indicator = indicator
+        self._wizard_indicator_columns = None
         self.wizard_step_buttons = []
         for i, name in enumerate(self._WIZARD_STEPS):
             btn = QPushButton(f"{i + 1} {name}")
             btn.setObjectName("secondary")
             btn.setAccessibleName(f"Step {i + 1}: {name}")
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding,
+                              QSizePolicy.Policy.Fixed)
             btn.clicked.connect(lambda _c=False, i=i: self._wizard_jump(i))
-            indicator.addWidget(btn)
             self.wizard_step_buttons.append(btn)
+        self._layout_step_pills()
         vod_layout.addLayout(indicator)
 
         self.wizard_stack = QStackedWidget()
@@ -1430,7 +1507,7 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.caption_preview_label)
         self.caption_detail_label = self._detail_label(); cl.addWidget(self.caption_detail_label)
         # 5 Effects: before/after compare + what the look/music do.
-        compare = QHBoxLayout(); compare.setSpacing(10)
+        compare = QHBoxLayout(); compare.setSpacing(8)
         self.effect_before_label = QLabel(); self.effect_after_label = QLabel()
         self.effect_before_caption = QLabel("Original")
         self.effect_after_caption = QLabel("With effect")
