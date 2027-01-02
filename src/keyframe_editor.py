@@ -739,8 +739,8 @@ class TimelineWidget(QWidget):
         self._content_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._content_layout.setContentsMargins(0, 0, 0, 0)
         self._content_layout.setSpacing(16)
-        self._content_layout.addWidget(self._editor_column, 5)
-        self._content_layout.addWidget(self._preview_column, 3)
+        self._content_layout.addWidget(self._editor_column, 3)
+        self._content_layout.addWidget(self._preview_column, 2)
         outer.addLayout(self._content_layout, 1)
         self._update_content_direction()
         self._preview_timer = QTimer(self)
@@ -815,8 +815,12 @@ class TimelineWidget(QWidget):
                 grid.removeWidget(button)
                 button.setMinimumWidth(0)
                 button.setFixedHeight(44)
+                # Ignored horizontally: Expanding still honours
+                # each label's minimumSizeHint, so on wider
+                # Windows fonts one column (Paste, 87px) stretched
+                # past the equal unit (74px) and broke the grid.
                 button.setSizePolicy(
-                    QSizePolicy.Policy.Expanding,
+                    QSizePolicy.Policy.Ignored,
                     QSizePolicy.Policy.Fixed)
             for col in range(8):
                 grid.setColumnStretch(

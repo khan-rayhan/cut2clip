@@ -78,8 +78,10 @@ def test_editor_layout_polished_no_clipping(app):
     widget.resize(980, 620)
     widget.show()
     app.processEvents()
-    # Responsive floor and roomy clay controls.
-    assert widget.minimumWidth() >= 720
+    # Responsive floor and roomy clay controls. (Floor dropped
+    # from 720 when action buttons stopped forcing their label
+    # minimums into the grid -- smaller is the point.)
+    assert widget.minimumWidth() >= 640
     assert widget.minimumHeight() >= 540
     for control in (widget.time_spin, widget.x_spin, widget.mode_combo,
                     widget.add_button, widget.apply_button):

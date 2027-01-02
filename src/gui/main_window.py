@@ -354,9 +354,12 @@ class MainWindow(QMainWindow):
 
         QPushButton's size hint under-reports the themed width
         (QSS padding/border are not counted), so measure the
-        label text directly and add padding (16px a side),
-        border (3px a side) and a safety margin for wider
-        Windows fonts (Fredoka/Segoe UI vs the test font).
+        label text directly and add the pill's own padding
+        (8px a side, set on the buttons), border (3px a side)
+        and a small safety margin. The measured font is the
+        real runtime font, so no extra allowance for wider
+        Windows fonts is needed -- a large margin wrongly
+        wrapped the pills to two rows at 1280px on Windows.
         """
         indicator = getattr(self, "_wizard_indicator", None)
         buttons = getattr(self, "wizard_step_buttons", None)
@@ -365,7 +368,7 @@ class MainWindow(QMainWindow):
         widest = max(
             QFontMetrics(btn.font()).horizontalAdvance(btn.text())
             for btn in buttons)
-        pill = widest + 38 + 16
+        pill = widest + 22 + 4
         # Content width beside the 168px sidebar: window minus
         # page margins (32) and the nav spacing (16).
         available = self.width() - 216
@@ -1403,6 +1406,10 @@ class MainWindow(QMainWindow):
             btn.setAccessibleName(f"Step {i + 1}: {name}")
             btn.setSizePolicy(QSizePolicy.Policy.Expanding,
                               QSizePolicy.Policy.Fixed)
+            # Slimmer horizontal padding than the theme's 16px
+            # so six full labels fit one row at normal widths
+            # on wider Windows fonts.
+            btn.setStyleSheet("QPushButton { padding: 8px 8px; }")
             btn.clicked.connect(lambda _c=False, i=i: self._wizard_jump(i))
             self.wizard_step_buttons.append(btn)
         self._layout_step_pills()
